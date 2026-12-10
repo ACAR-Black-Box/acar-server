@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/acar-black-box/acar-server/internal/auth"
+	"github.com/acar-black-box/acar-server/internal/devices"
 )
 
 //go:embed templates static
@@ -29,6 +30,7 @@ const (
 
 type server struct {
 	accounts *auth.Service
+	devices  *devices.Service
 	now      func() time.Time
 	logger   *slog.Logger
 	pages    map[string]*template.Template
@@ -41,15 +43,24 @@ type pageData struct {
 	Next       string        // the page to go to after login
 	Error      string        // why a form was refused: a code the "error" template turns into a message
 	RetryAfter int           // seconds to wait, for the "throttled" error
+
+	Devices     []devices.Device // the Devices page's list
+	Device      *devices.Device  // the Device a page is about
+	Fingerprint string           // of the server's public key
+	Name        string           // a Device name to type again in a refused form
+	Address     string           // the address the phone will use, in the pairing form
+	Pairing     *pairingView     // the Pairing just made, with its QR code
 }
 
 // Handler serves the web interface. Every response carries the security
 // headers, and every request but GET and HEAD must come from the server's
 // own pages.
-func Handler(svc *auth.Service, now func() time.Time, logger *slog.Logger) http.Handler {
-	s := &server{accounts: svc, now: now, logger: logger, pages: make(map[string]*template.Template)}
-	for _, name := range []string{"setup", "login", "home", "password", "notfound", "failure"} {
-		s.pages[name] = template.Must(template.ParseFS(files, "templates/base.html", "templates/"+name+".html"))
+func Handler(svc *auth.Service, devs *devices.Service, now func() time.Time, logger *slog.Logger) http.Handler {
+	s := &server{accounts: svc, devices: devs, now: now, logger: logger, pages: make(map[string]*template.Template)}
+	for _, name := range []string{"setup", "login", "home", "password", "notfound", "failure",
+		"devices", "pair", "pairing", "revoke"} {
+		s.pages[name] = template.Must(template.New("").Funcs(funcs).
+			ParseFS(files, "templates/base.html", "templates/"+name+".html"))
 	}
 
 	mux := http.NewServeMux()
@@ -61,9 +72,17 @@ func Handler(svc *auth.Service, now func() time.Time, logger *slog.Logger) http.
 	mux.HandleFunc("GET "+passwordPath, s.withAccount(s.password))
 	mux.HandleFunc("POST "+passwordPath, s.withAccount(s.password))
 	mux.HandleFunc("GET /{$}", s.withAccount(s.home))
-	mux.HandleFunc("GET /static/style.css", func(w http.ResponseWriter, r *http.Request) {
-		http.ServeFileFS(w, r, files, "static/style.css")
-	})
+	mux.HandleFunc("GET "+devicesPath, s.withAdmin(s.deviceList))
+	mux.HandleFunc("GET "+devicesPath+"/appairer", s.withAdmin(s.pair))
+	mux.HandleFunc("POST "+devicesPath+"/appairer", s.withAdmin(s.pair))
+	mux.HandleFunc("GET "+devicesPath+"/appairages/{id}/etat", s.withAdmin(s.pairingState))
+	mux.HandleFunc("GET "+devicesPath+"/{id}/revoquer", s.withAdmin(s.revoke))
+	mux.HandleFunc("POST "+devicesPath+"/{id}/revoquer", s.withAdmin(s.revoke))
+	for _, name := range []string{"style.css", "pairing.js"} {
+		mux.HandleFunc("GET /static/"+name, func(w http.ResponseWriter, r *http.Request) {
+			http.ServeFileFS(w, r, files, "static/"+name)
+		})
+	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, http.StatusNotFound, "notfound", pageData{})
 	})
@@ -203,6 +222,18 @@ func (s *server) withAccount(h func(http.ResponseWriter, *http.Request, auth.Acc
 		}
 		h(w, r, acc, c.Value)
 	}
+}
+
+// withAdmin lets h run only for a logged-in Admin; other accounts are told
+// the page does not exist.
+func (s *server) withAdmin(h func(http.ResponseWriter, *http.Request, auth.Account, string)) http.HandlerFunc {
+	return s.withAccount(func(w http.ResponseWriter, r *http.Request, acc auth.Account, token string) {
+		if !acc.IsAdmin() {
+			s.render(w, r, http.StatusNotFound, "notfound", pageData{Account: &acc})
+			return
+		}
+		h(w, r, acc, token)
+	})
 }
 
 // toLogin sends the browser to the login page, or to setup if there is no

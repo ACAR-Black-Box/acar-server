@@ -1,0 +1,18 @@
+{{define "title"}}Appairer un téléphone{{end}}
+{{define "content"}}
+{{with .Pairing}}
+<h1>Appairer « {{.Name}} »</h1>
+<p>Dans l'app ACAR du téléphone, scannez ce QR code.</p>
+<div id="pairing" data-state-url="{{.StateURL}}" data-remaining="{{.Remaining}}">
+{{.QR}}
+<p class="state" role="status">Valable 10 minutes.</p>
+</div>
+<details>
+<summary>Le téléphone ne peut pas scanner ?</summary>
+<p>Lien d'appairage, à ouvrir sur le téléphone : <code>{{.URI}}</code></p>
+</details>
+<p><a href="/appareils">Voir la liste des appareils</a> pour vérifier l'appairage.</p>
+{{end}}
+{{end}}
+{{define "scripts"}}<script src="/static/pairing.js"></script>
+{{end}}

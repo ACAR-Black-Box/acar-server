@@ -12,15 +12,18 @@
 <span class="brand">ACAR</span>
 {{with .Account}}
 <nav>
+<a href="/">Enregistrements</a>
+{{if .IsAdmin}}<a href="/appareils">Appareils</a>{{end}}
 <span class="who">{{.Username}}</span>
 <a href="/compte/mot-de-passe">Changer mon mot de passe</a>
 <form method="post" action="/logout"><button type="submit" class="link">Se déconnecter</button></form>
 </nav>
 {{end}}
 </header>
-<main>
+<main{{block "main-class" .}}{{end}}>
 {{template "content" .}}
 </main>
+{{block "scripts" .}}{{end}}
 </body>
 </html>
 {{- end}}
@@ -36,6 +39,9 @@
 {{- else if eq . "password_too_long"}}Le mot de passe doit faire au plus 256 caractères.
 {{- else if eq . "password_mismatch"}}Les deux mots de passe saisis ne sont pas identiques.
 {{- else if eq . "throttled"}}Trop d'essais ratés. Réessayez dans {{$.RetryAfter}} seconde{{if gt $.RetryAfter 1}}s{{end}}.
+{{- else if eq . "name_invalid"}}Donnez à l'appareil un nom de 1 à 64 caractères.
+{{- else if eq . "name_taken"}}Un appareil ou un appairage en cours porte déjà ce nom. Révoquez l'ancien appareil, ou choisissez un autre nom.
+{{- else if eq . "address_invalid"}}L'adresse doit commencer par http:// ou https://, suivie du nom ou de l'IP du serveur et éventuellement de son port, sans chemin : par exemple http://100.64.0.7:8080 ou https://acar.example.com.
 {{- else if eq . "busy"}}Le serveur est trop occupé. Réessayez dans quelques instants.
 {{- else}}Une erreur est survenue. Réessayez.
 {{- end -}}

@@ -113,3 +113,42 @@ button.link {
 .empty { color: var(--muted); }
 
 code { font-size: 0.9em; }
+
+main.wide { max-width: 60rem; }
+
+a.button {
+  display: inline-block;
+  padding: 0.6rem 1rem;
+  font-weight: 600;
+  color: #fff;
+  background: var(--accent);
+  border-radius: 6px;
+  text-decoration: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  a.button { color: #10141a; }
+}
+
+a.danger, button.danger { color: var(--error-fg); }
+button.danger { background: var(--error-bg); }
+
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 0.5rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+td small { color: var(--muted); }
+tr.revoked td { color: var(--muted); }
+
+.fingerprint { margin-top: 2rem; font-size: 0.9em; color: var(--muted); }
+
+.qr { display: block; width: 100%; max-width: 20rem; height: auto; margin: 1rem auto; }
+
+.state { font-weight: 600; }
+.state.paired { color: #1c7c3a; }
+.state.expired { color: var(--error-fg); }
+
+@media (prefers-color-scheme: dark) {
+  .state.paired { color: #7fd69b; }
+}
+
+details { margin-top: 1rem; }
+details code { word-break: break-all; }

@@ -1,0 +1,17 @@
+{{define "title"}}Révoquer un appareil{{end}}
+{{define "content"}}
+{{with .Device}}
+<h1>Révoquer « {{.Name}} » ?</h1>
+{{if .Revoked}}
+<p>Cet appareil a déjà été révoqué le {{date .RevokedAt}} par {{.RevokedBy}}.</p>
+<p><a href="/appareils">Retour à la liste des appareils</a></p>
+{{else}}
+<p>L'appareil ne pourra plus rien envoyer, dès sa prochaine requête. C'est définitif : pour qu'il envoie de nouveau, il faudra l'appairer une nouvelle fois.</p>
+<p>Les segments déjà reçus de cet appareil sont gardés, et l'appareil reste dans la liste, révoqué.</p>
+<form method="post" action="/appareils/{{.ID}}/revoquer">
+<button type="submit" class="danger">Révoquer l'appareil</button>
+</form>
+<p><a href="/appareils">Annuler</a></p>
+{{end}}
+{{end}}
+{{end}}

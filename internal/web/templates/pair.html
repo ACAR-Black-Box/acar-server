@@ -1,0 +1,14 @@
+{{define "title"}}Appairer un téléphone{{end}}
+{{define "content"}}
+<h1>Appairer un téléphone</h1>
+<p>Le serveur va afficher un QR code, à scanner dans les 10 minutes avec l'app ACAR du téléphone.</p>
+{{template "error" .}}
+<form method="post" action="/appareils/appairer">
+<label for="name">Nom de l'appareil <small>(par exemple « Téléphone de Léa »)</small></label>
+<input id="name" name="name" value="{{.Name}}" required maxlength="64" autocomplete="off">
+<label for="address">Adresse que le téléphone utilisera</label>
+<input id="address" name="address" type="url" value="{{.Address}}" required autocomplete="off" spellcheck="false">
+<small>L'adresse par laquelle le téléphone joindra ce serveur : celle de votre reverse proxy, ou l'IP et le port à travers votre tunnel (Tailscale, WireGuard…).</small>
+<button type="submit">Afficher le QR code</button>
+</form>
+{{end}}

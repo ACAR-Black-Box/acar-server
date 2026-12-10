@@ -15,6 +15,7 @@ services:
     # environment:
     #   ACAR_LISTEN: ":8080"
     #   ACAR_DATA_DIR: "/data"
+    #   TZ: "Europe/Paris"   # time zone of the dates shown by the web interface (default UTC)
     healthcheck:
       test: ["CMD", "/acar-server", "healthcheck"]
       interval: 30s

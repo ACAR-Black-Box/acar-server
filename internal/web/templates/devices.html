@@ -1,0 +1,28 @@
+{{define "title"}}Appareils{{end}}
+{{define "main-class"}} class="wide"{{end}}
+{{define "content"}}
+<h1>Appareils</h1>
+<p><a class="button" href="/appareils/appairer">Appairer un téléphone</a></p>
+{{with .Devices}}
+<table class="devices">
+<thead>
+<tr><th>Nom</th><th>Modèle</th><th>Appairé</th><th>Dernière activité</th><th>État</th></tr>
+</thead>
+<tbody>
+{{range .}}
+<tr{{if .Revoked}} class="revoked"{{end}}>
+<td>{{.Name}}</td>
+<td>{{with .Model}}{{.}}{{else}}—{{end}}{{with .AppVersion}}<br><small>ACAR {{.}}</small>{{end}}</td>
+<td>le {{date .PairedAt}}<br><small>par {{.PairedBy}}</small></td>
+<td>{{if .LastSeen.IsZero}}—{{else}}{{date .LastSeen}}{{end}}</td>
+<td>{{if .Revoked}}Révoqué le {{date .RevokedAt}}<br><small>par {{.RevokedBy}}</small>
+{{- else}}Actif <a class="danger" href="/appareils/{{.ID}}/revoquer">Révoquer</a>{{end}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{else}}
+<p class="empty">Aucun appareil appairé.</p>
+{{end}}
+<p class="fingerprint">Empreinte de la clé de chiffrement du serveur : <code>{{.Fingerprint}}</code></p>
+{{end}}

@@ -438,3 +438,6 @@ func truncate(s string, n int) string {
 	}
 	return s[:n] + "…"
 }
+
+// IsAdmin reports whether the account holds the Admin role.
+func (a Account) IsAdmin() bool { return a.Role == RoleAdmin }
