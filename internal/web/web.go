@@ -1,0 +1,324 @@
+// Package web serves the web interface: pages rendered by the server, in
+// French, at the root of an address (never under a sub-path).
+package web
+
+import (
+	"bytes"
+	"embed"
+	"errors"
+	"html/template"
+	"log/slog"
+	"math"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/acar-black-box/acar-server/internal/auth"
+)
+
+//go:embed templates static
+var files embed.FS
+
+const (
+	cookieName   = "acar_session"
+	passwordPath = "/compte/mot-de-passe"
+	maxFormBytes = 16 << 10
+)
+
+type server struct {
+	accounts *auth.Service
+	now      func() time.Time
+	logger   *slog.Logger
+	pages    map[string]*template.Template
+}
+
+// pageData is what every page template receives.
+type pageData struct {
+	Account    *auth.Account // the logged-in account, if any
+	Username   string        // a username to type again in a refused form
+	Next       string        // the page to go to after login
+	Error      string        // why a form was refused: a code the "error" template turns into a message
+	RetryAfter int           // seconds to wait, for the "throttled" error
+}
+
+// Handler serves the web interface. Every response carries the security
+// headers, and every request but GET and HEAD must come from the server's
+// own pages.
+func Handler(svc *auth.Service, now func() time.Time, logger *slog.Logger) http.Handler {
+	s := &server{accounts: svc, now: now, logger: logger, pages: make(map[string]*template.Template)}
+	for _, name := range []string{"setup", "login", "home", "password", "notfound", "failure"} {
+		s.pages[name] = template.Must(template.ParseFS(files, "templates/base.html", "templates/"+name+".html"))
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /setup", s.setup)
+	mux.HandleFunc("POST /setup", s.setup)
+	mux.HandleFunc("GET /login", s.login)
+	mux.HandleFunc("POST /login", s.login)
+	mux.HandleFunc("POST /logout", s.withAccount(s.logout))
+	mux.HandleFunc("GET "+passwordPath, s.withAccount(s.password))
+	mux.HandleFunc("POST "+passwordPath, s.withAccount(s.password))
+	mux.HandleFunc("GET /{$}", s.withAccount(s.home))
+	mux.HandleFunc("GET /static/style.css", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFileFS(w, r, files, "static/style.css")
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		s.render(w, r, http.StatusNotFound, "notfound", pageData{})
+	})
+	return securityHeaders(http.NewCrossOriginProtection().Handler(mux))
+}
+
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "same-origin")
+		if !strings.HasPrefix(r.URL.Path, "/static/") {
+			h.Set("Cache-Control", "no-store")
+		}
+		if r.Body != nil {
+			r.Body = http.MaxBytesReader(w, r.Body, maxFormBytes)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *server) setup(w http.ResponseWriter, r *http.Request) {
+	needed, err := s.accounts.NeedsSetup(r.Context())
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if !needed {
+		s.render(w, r, http.StatusNotFound, "notfound", pageData{})
+		return
+	}
+	if r.Method == http.MethodGet {
+		s.render(w, r, http.StatusOK, "setup", pageData{})
+		return
+	}
+	username := r.PostFormValue("username")
+	_, sess, err := s.accounts.Setup(r.Context(), r.PostFormValue("code"), username,
+		r.PostFormValue("password"), r.PostFormValue("password_confirm"))
+	switch {
+	case errors.Is(err, auth.ErrSetupClosed):
+		s.render(w, r, http.StatusNotFound, "notfound", pageData{})
+	case err != nil:
+		s.formError(w, r, "setup", pageData{Username: username}, err)
+	default:
+		s.setSessionCookie(w, r, sess)
+		redirect(w, "/")
+	}
+}
+
+func (s *server) login(w http.ResponseWriter, r *http.Request) {
+	needed, err := s.accounts.NeedsSetup(r.Context())
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if needed {
+		redirect(w, "/setup")
+		return
+	}
+	next := r.FormValue("next")
+	if !isLocalPath(next) {
+		next = ""
+	}
+	if r.Method == http.MethodGet {
+		if c, err := r.Cookie(cookieName); err == nil {
+			if _, err := s.accounts.Authenticate(r.Context(), c.Value); err == nil {
+				redirect(w, "/")
+				return
+			}
+		}
+		s.render(w, r, http.StatusOK, "login", pageData{Next: next})
+		return
+	}
+	username := r.PostFormValue("username")
+	_, sess, err := s.accounts.Login(r.Context(), username, r.PostFormValue("password"))
+	if err != nil {
+		s.formError(w, r, "login", pageData{Username: username, Next: next}, err)
+		return
+	}
+	s.setSessionCookie(w, r, sess)
+	if next == "" {
+		next = "/"
+	}
+	redirect(w, next)
+}
+
+func (s *server) logout(w http.ResponseWriter, r *http.Request, acc auth.Account, token string) {
+	if err := s.accounts.Logout(r.Context(), acc, token); err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	s.clearSessionCookie(w, r)
+	redirect(w, "/login")
+}
+
+func (s *server) home(w http.ResponseWriter, r *http.Request, acc auth.Account, _ string) {
+	s.render(w, r, http.StatusOK, "home", pageData{Account: &acc})
+}
+
+func (s *server) password(w http.ResponseWriter, r *http.Request, acc auth.Account, token string) {
+	if r.Method == http.MethodGet {
+		s.render(w, r, http.StatusOK, "password", pageData{Account: &acc})
+		return
+	}
+	err := s.accounts.ChangePassword(r.Context(), acc, token, r.PostFormValue("current_password"),
+		r.PostFormValue("new_password"), r.PostFormValue("new_password_confirm"))
+	if err != nil {
+		s.formError(w, r, "password", pageData{Account: &acc}, err)
+		return
+	}
+	redirect(w, "/")
+}
+
+// withAccount lets h run only for a logged-in account. Without a valid
+// Session, the browser goes to the login page, which brings it back here;
+// an account that must change its password goes to the page for that.
+func (s *server) withAccount(h func(http.ResponseWriter, *http.Request, auth.Account, string)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		c, err := r.Cookie(cookieName)
+		if err != nil {
+			s.toLogin(w, r)
+			return
+		}
+		acc, err := s.accounts.Authenticate(r.Context(), c.Value)
+		if errors.Is(err, auth.ErrNoSession) {
+			s.clearSessionCookie(w, r)
+			s.toLogin(w, r)
+			return
+		} else if err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		if acc.MustChangePassword && r.URL.Path != passwordPath && r.URL.Path != "/logout" {
+			redirect(w, passwordPath)
+			return
+		}
+		h(w, r, acc, c.Value)
+	}
+}
+
+// toLogin sends the browser to the login page, or to setup if there is no
+// account to log in with.
+func (s *server) toLogin(w http.ResponseWriter, r *http.Request) {
+	needed, err := s.accounts.NeedsSetup(r.Context())
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if needed {
+		redirect(w, "/setup")
+		return
+	}
+	target := "/login"
+	if r.Method == http.MethodGet && r.URL.RequestURI() != "/" {
+		target += "?next=" + url.QueryEscape(r.URL.RequestURI())
+	}
+	redirect(w, target)
+}
+
+// isLocalPath accepts only a path on this server: one that starts with a
+// single slash, so neither "//host" nor "/\host" (which browsers read as
+// "//host"), and that holds no control character (which browsers drop).
+func isLocalPath(p string) bool {
+	if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || strings.HasPrefix(p, `/\`) {
+		return false
+	}
+	for _, c := range p {
+		if c < 0x20 || c == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// setSessionCookie gives the browser the Session's token, until the
+// Session's absolute limit. The cookie is Secure when the request came over
+// HTTPS, directly or through a reverse proxy that says so (ADR 0002).
+func (s *server) setSessionCookie(w http.ResponseWriter, r *http.Request, sess auth.Session) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     cookieName,
+		Value:    sess.Token,
+		Path:     "/",
+		Expires:  sess.Expires,
+		MaxAge:   int(sess.Expires.Sub(s.now()).Seconds()),
+		HttpOnly: true,
+		Secure:   isHTTPS(r),
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func (s *server) clearSessionCookie(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     cookieName,
+		Path:     "/",
+		MaxAge:   -1,
+		HttpOnly: true,
+		Secure:   isHTTPS(r),
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func isHTTPS(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	proto, _, _ := strings.Cut(r.Header.Get("X-Forwarded-Proto"), ",")
+	return strings.EqualFold(strings.TrimSpace(proto), "https")
+}
+
+// formError shows the form of page again, saying why it was refused.
+func (s *server) formError(w http.ResponseWriter, r *http.Request, page string, data pageData, err error) {
+	var throttled *auth.ThrottledError
+	var invalid auth.InvalidError
+	status := http.StatusBadRequest
+	switch {
+	case errors.As(err, &throttled):
+		status, data.Error = http.StatusTooManyRequests, "throttled"
+		data.RetryAfter = int(math.Ceil(throttled.RetryAfter.Seconds()))
+		w.Header().Set("Retry-After", strconv.Itoa(data.RetryAfter))
+	case errors.As(err, &invalid):
+		data.Error = string(invalid)
+	case errors.Is(err, auth.ErrWrongSetupCode):
+		data.Error = "wrong_setup_code"
+	case errors.Is(err, auth.ErrBadCredentials):
+		status, data.Error = http.StatusUnauthorized, "bad_credentials"
+	case errors.Is(err, auth.ErrWrongPassword):
+		data.Error = "wrong_password"
+	case errors.Is(err, auth.ErrBusy):
+		status, data.Error = http.StatusServiceUnavailable, "busy"
+	default:
+		s.internalError(w, r, err)
+		return
+	}
+	s.render(w, r, status, page, data)
+}
+
+func (s *server) render(w http.ResponseWriter, r *http.Request, status int, page string, data pageData) {
+	var buf bytes.Buffer
+	if err := s.pages[page].ExecuteTemplate(&buf, "base", data); err != nil {
+		s.logger.Error("web request failed", "method", r.Method, "path", r.URL.Path, "err", err)
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	buf.WriteTo(w)
+}
+
+func (s *server) internalError(w http.ResponseWriter, r *http.Request, err error) {
+	s.logger.Error("web request failed", "method", r.Method, "path", r.URL.Path, "err", err)
+	s.render(w, r, http.StatusInternalServerError, "failure", pageData{})
+}
+
+func redirect(w http.ResponseWriter, location string) {
+	w.Header().Set("Location", location)
+	w.WriteHeader(http.StatusSeeOther)
+}

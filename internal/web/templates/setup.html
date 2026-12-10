@@ -1,0 +1,17 @@
+{{define "title"}}Installation{{end}}
+{{define "content"}}
+<h1>Installation</h1>
+<p>Créez le premier compte Admin. Le code d'installation est écrit dans les journaux du serveur (par exemple <code>docker compose logs acar-server</code>).</p>
+{{template "error" .}}
+<form method="post" action="/setup">
+<label for="code">Code d'installation</label>
+<input id="code" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX">
+<label for="username">Nom d'utilisateur</label>
+<input id="username" name="username" value="{{.Username}}" required maxlength="64" autocomplete="username" autocapitalize="none" spellcheck="false">
+<label for="password">Mot de passe <small>(12 caractères au moins)</small></label>
+<input id="password" name="password" type="password" required minlength="12" maxlength="256" autocomplete="new-password">
+<label for="password_confirm">Confirmez le mot de passe</label>
+<input id="password_confirm" name="password_confirm" type="password" required minlength="12" maxlength="256" autocomplete="new-password">
+<button type="submit">Créer le compte</button>
+</form>
+{{end}}

@@ -1,0 +1,13 @@
+{{define "title"}}Connexion{{end}}
+{{define "content"}}
+<h1>Connexion</h1>
+{{template "error" .}}
+<form method="post" action="/login">
+{{with .Next}}<input type="hidden" name="next" value="{{.}}">{{end}}
+<label for="username">Nom d'utilisateur</label>
+<input id="username" name="username" value="{{.Username}}" required autocomplete="username" autocapitalize="none" spellcheck="false">
+<label for="password">Mot de passe</label>
+<input id="password" name="password" type="password" required autocomplete="current-password">
+<button type="submit">Se connecter</button>
+</form>
+{{end}}

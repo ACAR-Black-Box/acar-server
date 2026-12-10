@@ -1,0 +1,43 @@
+{{define "base" -}}
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{template "title" .}} · ACAR</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+<span class="brand">ACAR</span>
+{{with .Account}}
+<nav>
+<span class="who">{{.Username}}</span>
+<a href="/compte/mot-de-passe">Changer mon mot de passe</a>
+<form method="post" action="/logout"><button type="submit" class="link">Se déconnecter</button></form>
+</nav>
+{{end}}
+</header>
+<main>
+{{template "content" .}}
+</main>
+</body>
+</html>
+{{- end}}
+
+{{/* error shows why a form was refused. */}}
+{{define "error"}}{{with .Error}}
+<p class="error" role="alert">
+{{- if eq . "wrong_setup_code"}}Ce code d'installation n'est pas le bon. Recopiez celui des journaux du serveur.
+{{- else if eq . "bad_credentials"}}Nom d'utilisateur ou mot de passe incorrect.
+{{- else if eq . "wrong_password"}}Le mot de passe actuel est incorrect.
+{{- else if eq . "username_invalid"}}Le nom d'utilisateur doit faire de 1 à 64 caractères, parmi les lettres sans accent, les chiffres, le point, le tiret et le tiret bas.
+{{- else if eq . "password_too_short"}}Le mot de passe doit faire au moins 12 caractères.
+{{- else if eq . "password_too_long"}}Le mot de passe doit faire au plus 256 caractères.
+{{- else if eq . "password_mismatch"}}Les deux mots de passe saisis ne sont pas identiques.
+{{- else if eq . "throttled"}}Trop d'essais ratés. Réessayez dans {{$.RetryAfter}} seconde{{if gt $.RetryAfter 1}}s{{end}}.
+{{- else if eq . "busy"}}Le serveur est trop occupé. Réessayez dans quelques instants.
+{{- else}}Une erreur est survenue. Réessayez.
+{{- end -}}
+</p>
+{{end}}{{end}}

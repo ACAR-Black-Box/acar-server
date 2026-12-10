@@ -53,6 +53,28 @@ func freeAddr(t *testing.T) string {
 	return addr
 }
 
+// fakeClock is the server's clock in tests: it stands still until advanced.
+type fakeClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func newFakeClock() *fakeClock {
+	return &fakeClock{now: time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)}
+}
+
+func (c *fakeClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *fakeClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+}
+
 // envFrom builds a getenv function from a map, ignoring the real environment.
 func envFrom(vars map[string]string) func(string) string {
 	return func(key string) string { return vars[key] }
@@ -61,6 +83,7 @@ func envFrom(vars map[string]string) func(string) string {
 type runningServer struct {
 	addr   string
 	url    string
+	clock  *fakeClock
 	stdout *syncBuffer
 	cancel context.CancelFunc
 	done   chan struct{} // closed when run returns
@@ -80,21 +103,30 @@ func (s *runningServer) stop(t *testing.T) error {
 	}
 }
 
-// startServer runs the server on dataDir and waits until /healthz answers.
+// startServer runs the server on dataDir, with a clock of its own, and waits
+// until /healthz answers.
 func startServer(t *testing.T, dataDir string) *runningServer {
+	t.Helper()
+	return startServerWithClock(t, dataDir, newFakeClock())
+}
+
+// startServerWithClock runs the server on dataDir with the given clock, so a
+// restart can keep the time where the previous run left it.
+func startServerWithClock(t *testing.T, dataDir string, clock *fakeClock) *runningServer {
 	t.Helper()
 	addr := freeAddr(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &runningServer{
 		addr:   addr,
 		url:    "http://" + addr,
+		clock:  clock,
 		stdout: &syncBuffer{},
 		cancel: cancel,
 		done:   make(chan struct{}),
 	}
 	env := envFrom(map[string]string{"ACAR_DATA_DIR": dataDir, "ACAR_LISTEN": addr})
 	go func() {
-		s.err = run(ctx, nil, env, s.stdout)
+		s.err = run(ctx, nil, env, s.stdout, clock.Now)
 		close(s.done)
 	}()
 
@@ -210,7 +242,7 @@ func TestInvalidConfigurationFailsImmediatelyNamingTheVariable(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			done := make(chan error, 1)
-			go func() { done <- run(ctx, nil, envFrom(tc.env), &syncBuffer{}) }()
+			go func() { done <- run(ctx, nil, envFrom(tc.env), &syncBuffer{}, time.Now) }()
 
 			select {
 			case err := <-done:
@@ -318,7 +350,7 @@ func runHealthcheck(t *testing.T, listen string) error {
 	done := make(chan error, 1)
 	go func() {
 		done <- run(context.Background(), []string{"healthcheck"},
-			envFrom(map[string]string{"ACAR_LISTEN": listen}), &syncBuffer{})
+			envFrom(map[string]string{"ACAR_LISTEN": listen}), &syncBuffer{}, time.Now)
 	}()
 	select {
 	case err := <-done:
@@ -362,7 +394,7 @@ func TestHealthcheckDoesNotTouchDataDir(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	run(ctx, []string{"healthcheck"}, env, &syncBuffer{})
+	run(ctx, []string{"healthcheck"}, env, &syncBuffer{}, time.Now)
 
 	if _, err := os.Stat(dataDir); !os.IsNotExist(err) {
 		t.Fatalf("healthcheck created or touched the data dir (stat: %v)", err)
