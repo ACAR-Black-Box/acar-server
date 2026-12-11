@@ -136,20 +136,31 @@ type receiptResponse struct {
 	SHA256 string `json:"sha256"` // of the whole Segment file, in lower-case hexadecimal
 }
 
+// refuseTooLarge answers segment_too_large once it has read what is left of
+// a body up to another maxSegmentBytes: the phone that sent a Segment too
+// large gets the answer, where a connection closed on what it is still
+// sending would reach it as a network error, and it would send it again.
+// Past that, the connection closes on the rest.
+func refuseTooLarge(w http.ResponseWriter, body io.Reader) {
+	_, _ = io.CopyN(io.Discard, body, maxSegmentBytes)
+	writeError(w, http.StatusRequestEntityTooLarge, "segment_too_large")
+}
+
 // receiveSegment keeps the Segment file in the body and answers its Receipt:
 // 201 the first time, 200 when the same Segment is already kept. Only the
 // Receipt allows the phone to delete the Segment. The checks come in the
 // order the API promises, each with a code that tells the phone what to do:
 // send again, keep the Segment, or try later.
 func (s *server) receiveSegment(w http.ResponseWriter, r *http.Request, d devices.Device) {
+	body := r.Body
 	if r.ContentLength > maxSegmentBytes {
-		writeError(w, http.StatusRequestEntityTooLarge, "segment_too_large")
+		refuseTooLarge(w, body)
 		return
 	}
-	file, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxSegmentBytes))
+	file, err := io.ReadAll(http.MaxBytesReader(w, body, maxSegmentBytes))
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
-		writeError(w, http.StatusRequestEntityTooLarge, "segment_too_large")
+		refuseTooLarge(w, body)
 		return
 	} else if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request")
