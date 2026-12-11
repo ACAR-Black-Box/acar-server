@@ -1,5 +1,60 @@
-{{define "title"}}Accueil{{end}}
+{{define "title"}}Enregistrements{{end}}
+{{define "main-class"}} class="wide"{{end}}
 {{define "content"}}
 <h1>Enregistrements</h1>
+{{with .List}}
+<form method="get" action="/" class="filters" id="filters">
+<label>Appareil
+<select name="appareil">
+<option value="">Tous</option>
+{{range .Devices}}<option value="{{.ID}}"{{if eq .ID $.List.Filter.DeviceID}} selected{{end}}>{{.Label}}</option>
+{{end}}</select>
+</label>
+<label>Réception
+<select name="etat">
+<option value="">Toutes</option>
+<option value="en-cours"{{if eq .Filter.Status "en-cours"}} selected{{end}}>en cours</option>
+<option value="complet"{{if eq .Filter.Status "complet"}} selected{{end}}>complet</option>
+<option value="incomplet"{{if eq .Filter.Status "incomplet"}} selected{{end}}>incomplet</option>
+</select>
+</label>
+<label>Du <input type="date" name="du" value="{{.Filter.From}}"></label>
+<label>Au <input type="date" name="au" value="{{.Filter.To}}"></label>
+<button type="submit">Filtrer</button>
+{{if .Filtered}}<a href="/">Tout afficher</a>{{end}}
+</form>
+<div id="recordings">
+{{template "recordings-table" $}}
+</div>
+{{end}}
+{{end}}
+
+{{define "recordings-table"}}{{with .List}}
+{{if .Rows}}
+<table class="recordings">
+<thead>
+<tr><th>Date</th><th>Appareil</th><th>Durée</th><th>Réception</th><th>Dernier Segment reçu</th></tr>
+</thead>
+<tbody>
+{{range .Rows}}
+<tr data-recording="{{.ID}}">
+<td><a href="/enregistrements/{{.ID}}"><time datetime="{{iso .StartedAt}}">{{utc .StartedAt}}</time></a>{{if .Audio}} <span class="tag">Audio</span>{{end}}</td>
+<td>{{.Device}}</td>
+<td>{{clock .Duration}}</td>
+<td><span class="reception {{.Status}}">{{.Reception}}</span>{{with .EndLabel}}, {{.}}{{end}}
+{{- with .MissingText}}<br><small class="missing">{{.}}</small>{{end}}
+{{- with .AlteredText}}<br><small class="altered">{{.}}</small>{{end}}</td>
+<td>{{with .LastSegment}}{{.}}{{else}}—{{end}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{with .OlderURL}}<p class="more"><a href="{{.}}">Plus anciens</a></p>{{end}}
+{{else if .Filtered}}
+<p class="empty">Aucun enregistrement ne correspond à ces filtres.</p>
+{{else}}
 <p class="empty">Aucun enregistrement pour l'instant.</p>
+{{end}}
+{{end}}{{end}}
+{{define "scripts"}}<script src="/static/recordings.js"></script>
 {{end}}

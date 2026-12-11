@@ -152,3 +152,39 @@ tr.revoked td { color: var(--muted); }
 
 details { margin-top: 1rem; }
 details code { word-break: break-all; }
+
+form.filters { flex-direction: row; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: flex-end; margin-bottom: 1rem; }
+form.filters label { display: flex; flex-direction: column; margin: 0; font-weight: 600; }
+form.filters select, form.filters input { margin-top: 0.2rem; }
+form.filters button { margin: 0; }
+form.filters a { align-self: center; }
+
+select {
+  padding: 0.5rem 0.6rem;
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+#recordings { overflow-x: auto; }
+.tag { padding: 0 0.4rem; font-size: 0.8em; border: 1px solid var(--line); border-radius: 4px; }
+.reception.receiving { font-weight: 600; }
+.reception.incomplete, small.missing, small.altered { color: var(--error-fg); }
+.more { margin-top: 1rem; }
+
+.recording-info { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; }
+.recording-info dt { font-weight: 600; }
+.recording-info dd { margin: 0; }
+
+#player { margin: 1.5rem 0; }
+#player video, #player audio { display: block; width: 100%; max-height: 70vh; background: #000; border-radius: 6px; }
+#player audio { background: none; }
+.live { display: flex; gap: 1rem; align-items: center; }
+.live-state.now { font-weight: 700; color: var(--error-fg); }
+.live-state.delayed { font-weight: 600; color: var(--muted); }
+h2 { font-size: 1.1rem; }
+.gaps li.missing, .gaps li.altered { margin: 0.2rem 0; }
+.gaps li.altered a { color: var(--error-fg); }
+.gaps li.none { color: var(--muted); list-style: none; }

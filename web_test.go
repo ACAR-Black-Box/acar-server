@@ -567,7 +567,7 @@ func TestPagesCarrySecurityHeaders(t *testing.T) {
 	}
 	for name, p := range pages {
 		for header, want := range map[string]string{
-			"Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'",
+			"Content-Security-Policy": "default-src 'self'; media-src 'self' blob:; frame-ancestors 'none'",
 			"X-Content-Type-Options":  "nosniff",
 			"Referrer-Policy":         "same-origin",
 			"Cache-Control":           "no-store",

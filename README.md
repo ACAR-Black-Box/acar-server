@@ -43,6 +43,14 @@ Each name must be unique among the paired phones (Devices) that can send. To cut
 
 A phone can only send recordings: its token gives access to no page of the web interface, and lets it neither list, read nor delete anything.
 
+## Watch recordings
+
+Any logged-in account sees the recordings on the home page, newest first, 50 per page: when the phone started filming, which phone, how long, what the server holds (« en cours » until the phone sends the end, then « complet » or « incomplet ») and how it ended (« terminé » or « interrompu »), the Segments missing, and when the last Segment came. Filter by phone, by reception or by period; the filters are in the page's address. The list updates itself every 5 seconds.
+
+Click a recording to watch it in the browser, decrypted on the fly: nothing in clear is ever written to the disk. A recording under way opens live and follows what the phone sends, a few seconds behind. Holes are never hidden: they are listed under the player, and the player jumps over them with a banner. Playback needs nothing from the Internet: its player ([hls.js](https://github.com/video-dev/hls.js), Apache-2.0) is served by the server itself.
+
+A Segment whose file in the data folder no longer matches what the phone sent, or is gone, is shown « altéré » and logged as an error once found (`msg="segment altered"`): look at the disk, or at whoever changed the data folder.
+
 ## Back up the data folder
 
 The server has one encryption key, made at its first start and kept in the database in the data folder. Phones encrypt what they send with it. **Losing the data folder makes every recording not yet decrypted unreadable for good**, including the Segments still waiting on the phones, and every phone would have to be paired again: back it up. Anyone holding the data folder, or a backup of it, can read the recordings, so keep backups as safe as the server.

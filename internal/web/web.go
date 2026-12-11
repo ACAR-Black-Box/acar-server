@@ -17,6 +17,7 @@ import (
 
 	"github.com/acar-black-box/acar-server/internal/auth"
 	"github.com/acar-black-box/acar-server/internal/devices"
+	"github.com/acar-black-box/acar-server/internal/recordings"
 )
 
 //go:embed templates static
@@ -29,11 +30,12 @@ const (
 )
 
 type server struct {
-	accounts *auth.Service
-	devices  *devices.Service
-	now      func() time.Time
-	logger   *slog.Logger
-	pages    map[string]*template.Template
+	accounts   *auth.Service
+	devices    *devices.Service
+	recordings *recordings.Service
+	now        func() time.Time
+	logger     *slog.Logger
+	pages      map[string]*template.Template
 }
 
 // pageData is what every page template receives.
@@ -50,15 +52,18 @@ type pageData struct {
 	Name        string           // a Device name to type again in a refused form
 	Address     string           // the address the phone will use, in the pairing form
 	Pairing     *pairingView     // the Pairing just made, with its QR code
+
+	List     *listView     // the home page's list of Recordings
+	Playback *playbackView // the Recording a playback page plays
 }
 
 // Handler serves the web interface. Every response carries the security
 // headers, and every request but GET and HEAD must come from the server's
 // own pages.
-func Handler(svc *auth.Service, devs *devices.Service, now func() time.Time, logger *slog.Logger) http.Handler {
-	s := &server{accounts: svc, devices: devs, now: now, logger: logger, pages: make(map[string]*template.Template)}
+func Handler(svc *auth.Service, devs *devices.Service, recs *recordings.Service, now func() time.Time, logger *slog.Logger) http.Handler {
+	s := &server{accounts: svc, devices: devs, recordings: recs, now: now, logger: logger, pages: make(map[string]*template.Template)}
 	for _, name := range []string{"setup", "login", "home", "password", "notfound", "failure",
-		"devices", "pair", "pairing", "revoke"} {
+		"devices", "pair", "pairing", "revoke", "recording"} {
 		s.pages[name] = template.Must(template.New("").Funcs(funcs).
 			ParseFS(files, "templates/base.html", "templates/"+name+".html"))
 	}
@@ -78,7 +83,12 @@ func Handler(svc *auth.Service, devs *devices.Service, now func() time.Time, log
 	mux.HandleFunc("GET "+devicesPath+"/appairages/{id}/etat", s.withAdmin(s.pairingState))
 	mux.HandleFunc("GET "+devicesPath+"/{id}/revoquer", s.withAdmin(s.revoke))
 	mux.HandleFunc("POST "+devicesPath+"/{id}/revoquer", s.withAdmin(s.revoke))
-	for _, name := range []string{"style.css", "pairing.js"} {
+	mux.HandleFunc("GET "+recordingsPath+"/{uuid}", s.withAccount(s.playback))
+	mux.HandleFunc("GET "+recordingsPath+"/{uuid}/lecture.m3u8", s.withAccount(s.playlist))
+	mux.HandleFunc("GET "+recordingsPath+"/{uuid}/init/{file}", s.withAccount(s.initSegment))
+	mux.HandleFunc("GET "+recordingsPath+"/{uuid}/segments/{file}", s.withAccount(s.fragment))
+	mux.HandleFunc("GET "+recordingsPath+"/{uuid}/etat", s.withAccount(s.recordingState))
+	for _, name := range []string{"style.css", "pairing.js", "recordings.js", "playback.js", "hls.light.min.js", "hls.js-LICENSE"} {
 		mux.HandleFunc("GET /static/"+name, func(w http.ResponseWriter, r *http.Request) {
 			http.ServeFileFS(w, r, files, "static/"+name)
 		})
@@ -92,7 +102,9 @@ func Handler(svc *auth.Service, devs *devices.Service, now func() time.Time, log
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'")
+		// Media from blob: is what Media Source Extensions play; hls.js runs
+		// without its worker, so that no worker comes from blob:.
+		h.Set("Content-Security-Policy", "default-src 'self'; media-src 'self' blob:; frame-ancestors 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin")
 		if !strings.HasPrefix(r.URL.Path, "/static/") {
@@ -177,10 +189,6 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request, acc auth.Account
 	}
 	s.clearSessionCookie(w, r)
 	redirect(w, "/login")
-}
-
-func (s *server) home(w http.ResponseWriter, r *http.Request, acc auth.Account, _ string) {
-	s.render(w, r, http.StatusOK, "home", pageData{Account: &acc})
 }
 
 func (s *server) password(w http.ResponseWriter, r *http.Request, acc auth.Account, token string) {

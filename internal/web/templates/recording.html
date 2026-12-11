@@ -1,0 +1,35 @@
+{{define "title"}}Enregistrement{{end}}
+{{define "main-class"}} class="wide"{{end}}
+{{define "content"}}
+{{with .Playback}}
+{{with .Recording}}
+<h1>Enregistrement du <time datetime="{{iso .StartedAt}}">{{utc .StartedAt}}</time>{{if .Audio}} <span class="tag">Audio</span>{{end}}</h1>
+<dl class="recording-info">
+<dt>Appareil</dt><dd>{{.Device}}</dd>
+<dt>Durée</dt><dd id="duration">{{clock .Duration}}</dd>
+<dt>Réception</dt><dd id="reception">{{.ReceptionAndEnd}}</dd>
+</dl>
+{{end}}
+{{if .Playable}}
+<div id="player" data-playlist="{{.Playlist}}" data-state="{{.State}}" data-missing="{{.Missing}}"{{if .Live}} data-live{{end}}>
+{{if .Recording.Audio}}<audio controls preload="metadata"></audio>{{else}}<video controls playsinline preload="metadata"></video>{{end}}
+<p class="live" hidden><span class="live-state"></span> <button type="button" class="link to-live" hidden>Revenir au direct</button></p>
+<p class="banner notice" role="status" hidden></p>
+<p class="arrived notice" role="status" hidden></p>
+<noscript><p class="error">La lecture demande JavaScript.</p></noscript>
+</div>
+{{else}}
+<p class="empty">Aucun Segment reçu : rien à lire.</p>
+{{end}}
+<h2>Trous</h2>
+<ul id="gaps" class="gaps">
+{{range .Gaps}}<li class="{{.Kind}}"><a href="#" data-start="{{.Start}}" data-end="{{.End}}"{{if .Leading}} data-leading{{end}}>{{.Label}}</a></li>
+{{else}}<li class="none">Aucun : tout ce qui a été reçu se lit.</li>
+{{end}}</ul>
+{{end}}
+<p><a href="/">Retour à la liste</a></p>
+{{end}}
+{{define "scripts"}}<script src="/static/recordings.js"></script>
+<script src="/static/hls.light.min.js"></script>
+<script src="/static/playback.js"></script>
+{{end}}

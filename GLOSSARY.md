@@ -36,6 +36,18 @@ _À éviter_ : morceau, chunk, fragment, bloc
 La réponse par laquelle le serveur confirme qu'il garde un **Segment** et sait le déchiffrer, en renvoyant son hash ; le téléphone peut alors l'effacer. Il ne se donne qu'une fois le Segment écrit pour de bon.
 _À éviter_ : ack (dans les textes), confirmation, reçu
 
+**Segment manquant** (`MissingSegment`) :
+Un numéro de **Segment** que le serveur n'a pas reçu alors qu'il est inférieur au nombre annoncé par la fin de l'**Enregistrement**, ou au plus haut numéro déjà reçu. Il peut encore arriver : le téléphone ne l'efface qu'après l'**Accusé de réception**.
+_À éviter_ : segment perdu, trou (seul), segment absent
+
+**Segment altéré** (`AlteredSegment`) :
+Un **Segment** reçu dont le fichier gardé ne correspond plus au hash de son **Accusé de réception**, ou ne peut plus être lu. Il a été reçu : il ne fait pas d'un **Enregistrement** un Enregistrement **incomplet**, mais il est illisible.
+_À éviter_ : segment corrompu, segment manquant (pour celui-ci)
+
+**État de réception** (`ReceptionStatus`) :
+Ce que le serveur détient d'un **Enregistrement** : **en cours** (aucune fin reçue), **complet** (fin reçue et aucun **Segment manquant**) ou **incomplet** (fin reçue, des Segments manquent). Il est distinct de la fin **terminé** / **interrompu**, qui dit ce qui s'est passé sur le téléphone.
+_À éviter_ : statut (seul), état de l'enregistrement, terminé (pour « complet »)
+
 **Appairage** (`Pairing`) :
 Le lien établi entre un téléphone et le serveur quand le téléphone scanne le QR code affiché par un **Admin** ; il fait du téléphone un **Appareil**, autorisé à envoyer des **Segments** et la fin de ses **Enregistrements**, et rien d'autre.
 _À éviter_ : connexion (réservé à la **Session**), lier, associer

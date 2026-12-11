@@ -115,7 +115,7 @@ func serve(ctx context.Context, cfg config, logger *slog.Logger, now func() time
 	mux := http.NewServeMux()
 	mux.Handle("GET /healthz", healthz(db, logger))
 	mux.Handle("/api/", api.Handler(devs, recs, logger))
-	mux.Handle("/", web.Handler(accounts, devs, now, logger))
+	mux.Handle("/", web.Handler(accounts, devs, recs, now, logger))
 
 	srv := &http.Server{
 		Handler:           mux,

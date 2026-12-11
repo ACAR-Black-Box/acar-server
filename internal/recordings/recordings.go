@@ -11,6 +11,8 @@ import (
 	"crypto/hpke"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -20,6 +22,7 @@ import (
 	"time"
 
 	"github.com/acar-black-box/acar-server/internal/database"
+	"github.com/acar-black-box/acar-server/internal/mp4"
 	"github.com/acar-black-box/acar-server/internal/segments"
 )
 
@@ -47,8 +50,9 @@ type Service struct {
 	full   bool // a Segment was refused for want of space, and none has been kept since
 }
 
-// Open readies the folder of Recordings in dataDir and throws away the
-// Segment files a stop left half written. key opens the Segments;
+// Open readies the folder of Recordings in dataDir, throws away the Segment
+// files a stop left half written, and reads the Segments kept before their
+// timelines were. key opens the Segments;
 // freeSpace tells how many bytes the disk holding a folder has left.
 func Open(ctx context.Context, db *database.DB, dataDir string, key hpke.PrivateKey, now func() time.Time,
 	freeSpace func(dir string) (uint64, error), logger *slog.Logger) (*Service, error) {
@@ -59,8 +63,12 @@ func Open(ctx context.Context, db *database.DB, dataDir string, key hpke.Private
 	if err := removeTempFiles(dir, logger); err != nil {
 		return nil, fmt.Errorf("removing half-written Segments: %w", err)
 	}
-	return &Service{db: db, dir: dir, key: key, now: now, freeSpace: freeSpace, logger: logger,
-		locks: recordingLocks{held: map[segments.RecordingID]*recordingLock{}}}, nil
+	s := &Service{db: db, dir: dir, key: key, now: now, freeSpace: freeSpace, logger: logger,
+		locks: recordingLocks{held: map[segments.RecordingID]*recordingLock{}}}
+	if err := s.readMedia(ctx); err != nil {
+		return nil, fmt.Errorf("reading the Segments received before the server placed them on a timeline: %w", err)
+	}
+	return s, nil
 }
 
 func removeTempFiles(dir string, logger *slog.Logger) error {
@@ -109,8 +117,10 @@ type Receipt struct {
 // the server's key, and returns its Receipt. created is false when the same
 // Segment was already kept: the Receipt is then the first one. Errors from
 // the segments package say why a file is not a Segment the server can open.
+// A Segment whose MP4 cannot be read is kept all the same, and found altered
+// at once: refused, it would stay on the phone, sent again and again.
 func (s *Service) Receive(ctx context.Context, deviceID int64, file []byte) (r Receipt, created bool, err error) {
-	h, _, err := segments.Open(file, s.key) // the clear content is never kept (ADR 0004)
+	h, content, err := segments.Open(file, s.key) // the clear content is never kept (ADR 0004)
 	if err != nil {
 		return Receipt{}, false, err
 	}
@@ -151,12 +161,21 @@ func (s *Service) Receive(ctx context.Context, deviceID int64, file []byte) (r R
 		return Receipt{}, false, err
 	}
 	now := s.now().Unix()
+	var mediaJSON, alteredAt any
+	if movie, err := mp4.Parse(content); err != nil {
+		s.logger.Error("segment kept, but its MP4 cannot be read: it plays as altered",
+			"recording", h.Recording.String(), "segment", h.Number, "err", err)
+		alteredAt = now
+	} else {
+		b, _ := json.Marshal(mediaOf(movie))
+		mediaJSON = string(b)
+	}
 	err = s.inTx(ctx, func(tx *sql.Tx) error {
 		id := rec.id
 		if !found {
 			if err := tx.QueryRowContext(ctx,
-				"INSERT INTO recordings (uuid, device_id, mode, created_at) VALUES (?, ?, ?, ?) RETURNING id",
-				h.Recording.String(), deviceID, h.Mode, now).Scan(&id); err != nil {
+				"INSERT INTO recordings (uuid, device_id, mode, created_at, started_at) VALUES (?, ?, ?, ?, ?) RETURNING id",
+				h.Recording.String(), deviceID, h.Mode, now, now*1000).Scan(&id); err != nil {
 				return err
 			}
 		} else if !rec.mode.Valid {
@@ -165,15 +184,25 @@ func (s *Service) Receive(ctx context.Context, deviceID int64, file []byte) (r R
 			}
 		}
 		_, err := tx.ExecContext(ctx, `
-			INSERT INTO segments (recording_id, number, sha256, size, captured_at, received_at) VALUES (?, ?, ?, ?, ?, ?)`,
-			id, h.Number, sum[:], len(file), h.CapturedAt.UnixMilli(), now)
-		return err
+			INSERT INTO segments (recording_id, number, sha256, size, captured_at, received_at, media, altered_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, h.Number, sum[:], len(file), h.CapturedAt.UnixMilli(), now, mediaJSON, alteredAt)
+		if err != nil {
+			return err
+		}
+		return refreshSummary(ctx, tx, id)
 	})
 	if err != nil {
 		return Receipt{}, false, err
 	}
 	s.markFull(false)
 	return Receipt{SHA256: sum, ReceivedAt: time.Unix(now, 0)}, true, nil
+}
+
+// initKey identifies an initialization segment.
+func initKey(init []byte) string {
+	sum := sha256.Sum256(init)
+	return hex.EncodeToString(sum[:8])
 }
 
 // checkFreeSpace refuses to write size bytes if that would leave less than
@@ -227,7 +256,7 @@ func (s *Service) writeSegment(id segments.RecordingID, number uint32, file []by
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp.Name(), filepath.Join(dir, fmt.Sprintf("%06d.segment", number))); err != nil {
+	if err := os.Rename(tmp.Name(), s.segmentPath(id, number)); err != nil {
 		return err
 	}
 	// Make the new names themselves durable.
@@ -299,16 +328,22 @@ func (s *Service) ReceiveEnd(ctx context.Context, deviceID int64, id segments.Re
 		}
 	}
 	now := s.now().Unix()
-	if found {
-		_, err = s.db.ExecContext(ctx,
-			"UPDATE recordings SET end_status = ?, end_segments = ?, end_received_at = ? WHERE id = ?",
-			end.Status, end.Segments, now, rec.id)
-	} else {
-		_, err = s.db.ExecContext(ctx, `
-			INSERT INTO recordings (uuid, device_id, end_status, end_segments, end_received_at, created_at)
-			VALUES (?, ?, ?, ?, ?, ?)`,
-			id.String(), deviceID, end.Status, end.Segments, now, now)
-	}
+	err = s.inTx(ctx, func(tx *sql.Tx) error {
+		recID := rec.id
+		if found {
+			if _, err := tx.ExecContext(ctx,
+				"UPDATE recordings SET end_status = ?, end_segments = ?, end_received_at = ? WHERE id = ?",
+				end.Status, end.Segments, now, rec.id); err != nil {
+				return err
+			}
+		} else if err := tx.QueryRowContext(ctx, `
+			INSERT INTO recordings (uuid, device_id, end_status, end_segments, end_received_at, created_at, started_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+			id.String(), deviceID, end.Status, end.Segments, now, now, now*1000).Scan(&recID); err != nil {
+			return err
+		}
+		return refreshSummary(ctx, tx, recID)
+	})
 	if err != nil {
 		return End{}, false, err
 	}

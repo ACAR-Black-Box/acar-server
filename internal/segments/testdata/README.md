@@ -46,3 +46,24 @@ val sealFixture by tasks.registering(JavaExec::class) {
 ```
 
     ./gradlew :tools:sealFixture
+
+# MP4 de Segments, pour la lecture
+
+Des MP4 tels que les Segments en contiennent, faits avec ffmpeg 5.1 et lus par les tests de lecture (`playback_test.go`) :
+
+- `av-0.mp4`, `av-1.mp4`, `av-2.mp4` : trois Segments consécutifs d'environ 2 s, vidéo H.264 64×48 à 10 images/s et son AAC mono, coupés comme le fait l'app : sur une image clé, le son du Segment suivant commençant juste après, décalé par une édition vide ;
+- `audio.mp4` : un Segment en mode Audio, du son AAC seul ;
+- `rotated.mp4` : un Segment vidéo tourné à 90° par la matrice de sa piste.
+
+Pour les refaire, dans un dossier vide :
+
+    ffmpeg -f lavfi -i testsrc=s=64x48:r=10:d=6.1 -f lavfi -i sine=f=440:r=44100:d=6.1 \
+      -c:v libx264 -profile:v baseline -pix_fmt yuv420p -g 20 -keyint_min 20 -sc_threshold 0 \
+      -c:a aac -b:a 32k -ac 1 full.mp4
+    ffmpeg -i full.mp4 -map 0 -c copy -f segment -segment_time 2 -reset_timestamps 1 -segment_format mp4 av-%d.mp4
+    rm av-3.mp4
+    ffmpeg -f lavfi -i sine=f=440:r=44100:d=2 -c:a aac -b:a 32k -ac 1 audio.mp4
+    ffmpeg -f lavfi -i testsrc=s=64x48:r=10:d=2 -c:v libx264 -profile:v baseline -pix_fmt yuv420p -g 20 -an upright.mp4
+    ffmpeg -i upright.mp4 -c copy -metadata:s:v:0 rotate=90 rotated.mp4
+
+Les tests lisent leurs durées et leurs boîtes : après les avoir refaits, vérifier que `go test ./...` passe encore.
