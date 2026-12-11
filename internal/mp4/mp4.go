@@ -1,8 +1,10 @@
 // Package mp4 rewrites the MP4 of a Segment as fragmented MP4 (ISO BMFF),
 // for HLS (ADR 0005): it reads the moov of a whole MP4 held in memory, gives
 // the duration of each of its tracks in the track's own time scale, and makes
-// an initialization segment and a fragment placed at a given time. It knows
-// neither HLS, nor the database, nor encryption.
+// an initialization segment and a fragment placed at a given time; a Layout
+// makes one initialization segment for Movies described differently, whose
+// fragments each name their own description. It knows neither HLS, nor the
+// database, nor encryption.
 package mp4
 
 import (
@@ -486,6 +488,23 @@ func find(boxes []box, typ string) (box, bool) {
 // described, without samples, ready for fragments. Two Movies whose tracks
 // are described alike have the same one.
 func (m *Movie) Init() []byte {
+	var tracks []initTrack
+	for _, t := range m.Tracks {
+		tracks = append(tracks, initTrack{id: t.ID, tkhd: t.tkhd, from: t, stsd: normalizeStsd(t.stsd)})
+	}
+	return writeInit(m.timescale, tracks)
+}
+
+// initTrack is a track of an initialization segment: the boxes of from, but
+// its tkhd and stsd.
+type initTrack struct {
+	id   uint32
+	tkhd []byte
+	from Track
+	stsd []byte
+}
+
+func writeInit(timescale uint32, tracks []initTrack) []byte {
 	var w writer
 	w.box("ftyp", func() {
 		w.str("iso6")
@@ -497,7 +516,7 @@ func (m *Movie) Init() []byte {
 			w.u32(0) // version 0, no flags
 			w.u32(0) // creation time
 			w.u32(0) // modification time
-			w.u32(m.timescale)
+			w.u32(timescale)
 			w.u32(0)          // duration: in the fragments
 			w.u32(0x00010000) // rate 1.0
 			w.u16(0x0100)     // volume 1.0
@@ -505,14 +524,15 @@ func (m *Movie) Init() []byte {
 			w.matrix()
 			w.zeros(24)
 			var next uint32
-			for _, t := range m.Tracks {
-				next = max(next, t.ID)
+			for _, t := range tracks {
+				next = max(next, t.id)
 			}
 			w.u32(next + 1)
 		})
-		for _, t := range m.Tracks {
+		for _, it := range tracks {
+			t := it.from
 			w.box("trak", func() {
-				w.raw(normalizeHeader(t.tkhd, 28, 36)) // tkhd: version and flags at 8, duration at 28 or 36
+				w.raw(normalizeHeader(it.tkhd, 28, 36)) // tkhd: version and flags at 8, duration at 28 or 36
 				w.box("mdia", func() {
 					w.raw(normalizeHeader(t.mdhd, 24, 32))
 					w.raw(t.hdlr)
@@ -530,7 +550,7 @@ func (m *Movie) Init() []byte {
 							})
 						}
 						w.box("stbl", func() {
-							w.raw(normalizeStsd(t.stsd))
+							w.raw(it.stsd)
 							for _, empty := range []string{"stts", "stsc", "stco"} {
 								w.box(empty, func() { w.u32(0); w.u32(0) })
 							}
@@ -541,10 +561,10 @@ func (m *Movie) Init() []byte {
 			})
 		}
 		w.box("mvex", func() {
-			for _, t := range m.Tracks {
+			for _, t := range tracks {
 				w.box("trex", func() {
 					w.u32(0)
-					w.u32(t.ID)
+					w.u32(t.id)
 					w.u32(1) // sample description 1
 					w.u32(0)
 					w.u32(0)
@@ -674,6 +694,22 @@ const (
 // that track's time scale. The edit lists become those base times: the
 // caller adds each track's Delay.
 func (m *Movie) Fragment(sequence uint32, baseTimes []uint64) []byte {
+	refs := make([]trackRef, len(m.Tracks))
+	for i, t := range m.Tracks {
+		refs[i] = trackRef{id: t.ID}
+	}
+	return m.fragment(sequence, baseTimes, refs)
+}
+
+// trackRef is where a track of a Movie goes in an initialization segment:
+// the track id there, and the sample description its samples have, 0 to
+// leave it to the track's default.
+type trackRef struct {
+	id          uint32
+	description uint32
+}
+
+func (m *Movie) fragment(sequence uint32, baseTimes []uint64, refs []trackRef) []byte {
 	var w writer
 	var dataOffsets []int // where each trun's data offset is, to fill in once the moof's size is known
 	var tracks []Track
@@ -693,8 +729,14 @@ func (m *Movie) Fragment(sequence uint32, baseTimes []uint64) []byte {
 			}
 			w.box("traf", func() {
 				w.box("tfhd", func() {
-					w.u32(0x020000) // default-base-is-moof
-					w.u32(t.ID)
+					if d := refs[i].description; d != 0 {
+						w.u32(0x020000 | 0x000002) // default-base-is-moof, sample-description-index-present
+						w.u32(refs[i].id)
+						w.u32(d)
+					} else {
+						w.u32(0x020000) // default-base-is-moof
+						w.u32(refs[i].id)
+					}
 				})
 				w.box("tfdt", func() {
 					w.u32(1 << 24) // version 1: 64-bit

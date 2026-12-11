@@ -1,0 +1,29 @@
+{{define "title"}}Corbeille{{end}}
+{{define "main-class"}} class="wide"{{end}}
+{{define "content"}}
+<h1>Corbeille</h1>
+<p>Un enregistrement supprimé attend ici 7 jours, puis le serveur l'efface pour de bon. Seul un Admin peut l'en sortir d'ici là ; rien ne vide la Corbeille plus tôt.</p>
+{{with .Trash}}
+<table class="recordings">
+<thead>
+<tr><th>Date</th><th>Appareil</th><th>Durée</th><th>Réception</th><th>Suppression</th><th></th></tr>
+</thead>
+<tbody>
+{{range .}}
+<tr data-deleted="{{.ID}}">
+<td><a href="/enregistrements/{{.ID}}"><time datetime="{{iso .StartedAt}}">{{utc .StartedAt}}</time></a>{{if .Audio}} <span class="tag">Audio</span>{{end}}</td>
+<td>{{.Device}}</td>
+<td>{{clock .Duration}}</td>
+<td>{{.ReceptionAndEnd}}</td>
+<td>Supprimé le <time datetime="{{iso .DeletedAt}}">{{utc .DeletedAt}}</time> par {{.DeletedBy}}<br><small>Effacé le <time datetime="{{iso .PurgeAt}}">{{utc .PurgeAt}}</time></small></td>
+<td><form method="post" action="/enregistrements/{{.ID}}/restaurer" class="inline"><button type="submit" class="link">Restaurer</button></form></td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{else}}
+<p class="empty">La Corbeille est vide.</p>
+{{end}}
+{{end}}
+{{define "scripts"}}<script src="/static/recordings.js"></script>
+{{end}}

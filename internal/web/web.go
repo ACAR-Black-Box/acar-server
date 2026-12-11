@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/acar-black-box/acar-server/internal/audit"
 	"github.com/acar-black-box/acar-server/internal/auth"
 	"github.com/acar-black-box/acar-server/internal/devices"
 	"github.com/acar-black-box/acar-server/internal/recordings"
@@ -30,6 +31,7 @@ const (
 )
 
 type server struct {
+	audit      *audit.Log
 	accounts   *auth.Service
 	devices    *devices.Service
 	recordings *recordings.Service
@@ -55,15 +57,26 @@ type pageData struct {
 
 	List     *listView     // the home page's list of Recordings
 	Playback *playbackView // the Recording a playback page plays
+
+	AccountList *accountsView     // the Accounts page
+	Link        *linkView         // a link to hand over, shown once
+	Role        auth.Role         // of an Invitation
+	Mention     string            // of an Invitation, to type again in a refused form
+	Token       string            // of the link a public page was opened with
+	Target      *auth.AccountInfo // the Account a confirmation page is about
+	Deletion    *trashRow         // the Recording a confirmation of Deletion is about
+	Trash       []trashRow        // the Trash's list
+	Journal     *journalView      // a page of the audit log
 }
 
 // Handler serves the web interface. Every response carries the security
 // headers, and every request but GET and HEAD must come from the server's
 // own pages.
-func Handler(svc *auth.Service, devs *devices.Service, recs *recordings.Service, now func() time.Time, logger *slog.Logger) http.Handler {
-	s := &server{accounts: svc, devices: devs, recordings: recs, now: now, logger: logger, pages: make(map[string]*template.Template)}
+func Handler(log *audit.Log, svc *auth.Service, devs *devices.Service, recs *recordings.Service, now func() time.Time, logger *slog.Logger) http.Handler {
+	s := &server{audit: log, accounts: svc, devices: devs, recordings: recs, now: now, logger: logger, pages: make(map[string]*template.Template)}
 	for _, name := range []string{"setup", "login", "home", "password", "notfound", "failure",
-		"devices", "pair", "pairing", "revoke", "recording"} {
+		"devices", "pair", "pairing", "revoke", "recording",
+		"accounts", "invite", "link", "invitation", "linkinvalid", "close", "reset", "delete", "trash", "journal"} {
 		s.pages[name] = template.Must(template.New("").Funcs(funcs).
 			ParseFS(files, "templates/base.html", "templates/"+name+".html"))
 	}
@@ -83,12 +96,31 @@ func Handler(svc *auth.Service, devs *devices.Service, recs *recordings.Service,
 	mux.HandleFunc("GET "+devicesPath+"/appairages/{id}/etat", s.withAdmin(s.pairingState))
 	mux.HandleFunc("GET "+devicesPath+"/{id}/revoquer", s.withAdmin(s.revoke))
 	mux.HandleFunc("POST "+devicesPath+"/{id}/revoquer", s.withAdmin(s.revoke))
+	mux.HandleFunc("GET "+accountsPath, s.withAdmin(s.accountList))
+	mux.HandleFunc("GET "+accountsPath+"/inviter", s.withAdmin(s.invite))
+	mux.HandleFunc("POST "+accountsPath+"/inviter", s.withAdmin(s.invite))
+	mux.HandleFunc("POST "+accountsPath+"/invitations/{id}/renouveler", s.withAdmin(s.renewInvitation))
+	mux.HandleFunc("POST "+accountsPath+"/invitations/{id}/annuler", s.withAdmin(s.cancelInvitation))
+	mux.HandleFunc("POST "+accountsPath+"/{id}/role", s.withAdmin(s.changeRole))
+	mux.HandleFunc("POST "+accountsPath+"/{id}/reinitialiser", s.withAdmin(s.createReset))
+	mux.HandleFunc("GET "+accountsPath+"/{id}/fermer", s.withAdmin(s.closeAccount))
+	mux.HandleFunc("POST "+accountsPath+"/{id}/fermer", s.withAdmin(s.closeAccount))
+	mux.HandleFunc("GET /reinitialisation/{token}", s.useReset)
+	mux.HandleFunc("POST /reinitialisation/{token}", s.useReset)
+	mux.HandleFunc("GET /invitation/{token}", s.acceptInvitation)
+	mux.HandleFunc("POST /invitation/{token}", s.acceptInvitation)
 	mux.HandleFunc("GET "+recordingsPath+"/{uuid}", s.withAccount(s.playback))
 	mux.HandleFunc("GET "+recordingsPath+"/{uuid}/lecture.m3u8", s.withAccount(s.playlist))
 	mux.HandleFunc("GET "+recordingsPath+"/{uuid}/init/{file}", s.withAccount(s.initSegment))
 	mux.HandleFunc("GET "+recordingsPath+"/{uuid}/segments/{file}", s.withAccount(s.fragment))
 	mux.HandleFunc("GET "+recordingsPath+"/{uuid}/etat", s.withAccount(s.recordingState))
-	for _, name := range []string{"style.css", "pairing.js", "recordings.js", "playback.js", "hls.light.min.js", "hls.js-LICENSE"} {
+	mux.HandleFunc("GET "+recordingsPath+"/{uuid}/telecharger", s.withAccount(s.download))
+	mux.HandleFunc("GET "+recordingsPath+"/{uuid}/supprimer", s.withAdmin(s.deleteRecording))
+	mux.HandleFunc("POST "+recordingsPath+"/{uuid}/supprimer", s.withAdmin(s.deleteRecording))
+	mux.HandleFunc("POST "+recordingsPath+"/{uuid}/restaurer", s.withAdmin(s.restoreRecording))
+	mux.HandleFunc("GET "+trashPath, s.withAdmin(s.trash))
+	mux.HandleFunc("GET "+journalPath, s.withAdmin(s.journal))
+	for _, name := range []string{"style.css", "pairing.js", "copy.js", "recordings.js", "playback.js", "hls.light.min.js", "hls.js-LICENSE"} {
 		mux.HandleFunc("GET /static/"+name, func(w http.ResponseWriter, r *http.Request) {
 			http.ServeFileFS(w, r, files, "static/"+name)
 		})

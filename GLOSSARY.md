@@ -9,12 +9,28 @@ La personne qui fait tourner le serveur sur sa machine et en a la main (conteneu
 _À éviter_ : administrateur, admin système, propriétaire
 
 **Admin** (`RoleAdmin`) :
-Le rôle d'un compte de l'interface web qui gère les comptes et les appareils et peut supprimer des enregistrements. Souvent tenu par l'**Hébergeur** au départ, mais un Admin peut n'avoir jamais touché à la machine.
+Le rôle d'un compte de l'interface web qui gère les comptes et les appareils, supprime et restaure des enregistrements et consulte le **Journal d'audit**. Souvent tenu par l'**Hébergeur** au départ, mais un Admin peut n'avoir jamais touché à la machine.
 _À éviter_ : administrateur (seul, ambigu avec l'Hébergeur), superutilisateur
 
+**Lecteur** (`RoleReader`) :
+Le rôle d'un **Compte** qui peut lister, consulter et télécharger tous les **Enregistrements**, de tous les **Appareils**, sans rien supprimer ni gérer : ni comptes, ni appareils, ni **Journal d'audit**.
+_À éviter_ : invité, spectateur, utilisateur (seul)
+
 **Compte** (`Account`) :
-Une identité de l'interface web, désignée par un nom d'utilisateur et protégée par un mot de passe, qui porte un rôle (par exemple **Admin**). Un compte est une personne devant un navigateur, jamais un téléphone.
+Une identité de l'interface web, désignée par un nom d'utilisateur et protégée par un mot de passe, qui porte un rôle : **Admin** ou **Lecteur**. Un compte est une personne devant un navigateur, jamais un téléphone.
 _À éviter_ : utilisateur (seul), login, profil
+
+**Invitation** (`Invitation`) :
+Le lien à usage unique, valable 7 jours, qu'un **Admin** crée pour un rôle donné, avec une mention qui dit pour qui, et transmet lui-même : la personne qui l'ouvre choisit son nom d'utilisateur et son mot de passe, ce qui crée son **Compte**. Elle ne vaut que tant que son créateur est Admin.
+_À éviter_ : code d'invitation, parrainage, inscription
+
+**Réinitialisation** (`PasswordReset`) :
+Le lien à usage unique, valable 7 jours, qu'un **Admin** crée pour un **Compte** existant afin qu'il choisisse un nouveau mot de passe ; dès sa création, l'ancien ne marche plus et les **Sessions** du Compte sont fermées.
+_À éviter_ : mot de passe oublié, récupération
+
+**Fermeture** (`Closure`) :
+La fin définitive d'un **Compte**, décidée par un **Admin** : il ne peut plus se connecter et son nom redevient libre, mais ce qu'il a fait reste lisible au **Journal d'audit**.
+_À éviter_ : suppression (réservée aux **Enregistrements**), désactivation
 
 **Code d'installation** (`SetupCode`) :
 Le code à usage unique que le serveur écrit dans ses journaux tant qu'aucun **Compte** n'existe ; le saisir permet de créer le premier **Admin**. Seul l'**Hébergeur**, qui lit les journaux, peut l'obtenir.
@@ -63,3 +79,31 @@ _À éviter_ : jeton d'accès, clé d'API, mot de passe de l'appareil
 **Révocation** (`Revocation`) :
 Le retrait définitif, décidé par un **Admin**, du droit d'un **Appareil** à envoyer des **Segments** et la fin de ses **Enregistrements**. Un Appareil révoqué ne se réactive pas : il faut un nouvel **Appairage**.
 _À éviter_ : désactivation, blocage, suppression d'appareil
+
+**Consultation** (`View`) :
+L'ouverture par un **Compte** de la page de lecture d'un **Enregistrement**, telle que le **Journal d'audit** la retient : une par ouverture, quelle que soit la durée regardée ensuite.
+_À éviter_ : lecture (pour l'acte tracé), visionnage
+
+**Téléchargement** (`Download`) :
+La copie d'un **Enregistrement** en un seul fichier vidéo (ou audio) remise au navigateur d'un **Compte**, avec ce que le serveur en détient à cet instant ; les **Segments manquants** et **altérés** y restent des trous, à leur place dans le temps.
+_À éviter_ : export, extraction
+
+**Suppression** (`Deletion`) :
+Le geste par lequel un **Admin** met un **Enregistrement** à la **Corbeille** : il disparaît pour tous les Comptes, mais reste restaurable jusqu'à son **Effacement**.
+_À éviter_ : effacement (pour ce geste), purge
+
+**Corbeille** (`Trash`) :
+Là où un **Enregistrement** supprimé attend son **Effacement** pendant 7 jours. Seul un **Admin** l'y voit et peut l'en sortir ; personne ne peut avancer l'Effacement depuis l'interface. Les **Segments** qui arrivent pour lui entre-temps sont encore gardés.
+_À éviter_ : archive, enregistrements supprimés
+
+**Restauration** (`Restoration`) :
+Le retour, décidé par un **Admin**, d'un **Enregistrement** de la **Corbeille** dans la liste, avec tous ses **Segments**, y compris ceux reçus pendant qu'il y était.
+_À éviter_ : récupération, annulation de la suppression
+
+**Effacement** (`Purge`) :
+La disparition définitive, au terme de la **Corbeille**, des **Segments** d'un **Enregistrement** et de tout ce que le serveur en savait, sauf son identifiant : il refuse ensuite tout envoi pour cet Enregistrement, qui ne peut donc pas renaître.
+_À éviter_ : suppression définitive, purge (dans les textes)
+
+**Journal d'audit** (`AuditLog`) :
+La liste, en ajout seul, de qui a fait quoi dans l'interface web : **Consultations**, **Téléchargements**, **Suppressions**, **Restaurations**, **Effacements**, et la gestion des **Comptes** et des **Appareils**. Seuls les **Admins** la consultent ; elle tient contre l'application, pas contre l'**Hébergeur**.
+_À éviter_ : journaux, logs (réservés aux journaux du conteneur), historique

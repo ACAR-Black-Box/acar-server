@@ -16,7 +16,7 @@ import (
 
 const devicesPath = "/appareils"
 
-var funcs = template.FuncMap{"date": formatDate, "utc": formatUTC, "iso": isoUTC, "clock": clock}
+var funcs = template.FuncMap{"date": formatDate, "utc": formatUTC, "iso": isoUTC, "clock": clock, "role": roleLabel}
 
 var months = [...]string{"janvier", "février", "mars", "avril", "mai", "juin",
 	"juillet", "août", "septembre", "octobre", "novembre", "décembre"}

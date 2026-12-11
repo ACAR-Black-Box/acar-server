@@ -1,6 +1,8 @@
 // Package auth manages the web interface's Accounts and their Sessions: the
-// Setup code that creates the first Admin, logins, password changes and
-// resets by the Operator. Passwords are hashed with Argon2id, failures are
+// Setup code that creates the first Admin, Invitations, roles (Admin or
+// Reader), logins, password changes, Réinitialisations by an Admin, resets
+// by the Operator and Closures, each written to the audit log in its
+// transaction. Passwords are hashed with Argon2id, failures are
 // throttled, and every decision that depends on the time asks the clock it
 // was given.
 package auth
@@ -18,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/acar-black-box/acar-server/internal/audit"
 	"github.com/acar-black-box/acar-server/internal/database"
 )
 
@@ -44,6 +47,8 @@ var (
 	ErrNoSession      = errors.New("no valid session")
 	ErrNoAccount      = errors.New("no such account")
 	ErrBusy           = errors.New("too many password checks in progress, try again")
+	// ErrNotAdmin refuses an action of an Account that is no longer an open Admin.
+	ErrNotAdmin = errors.New("not an open admin")
 )
 
 // ThrottledError refuses an attempt made too soon after repeated failures.
@@ -58,7 +63,10 @@ func (e *ThrottledError) Error() string {
 // Role is what an Account may do.
 type Role string
 
-const RoleAdmin Role = "admin"
+const (
+	RoleAdmin  Role = "admin"
+	RoleReader Role = "reader" // lists, plays and downloads Recordings, and manages nothing
+)
 
 // Account is an identity of the web interface.
 type Account struct {
@@ -168,6 +176,9 @@ func (s *Service) Setup(ctx context.Context, code, username, password, confirm s
 		if acc.ID, err = res.LastInsertId(); err != nil {
 			return err
 		}
+		if err := s.record(ctx, tx, audit.Setup, audit.FirstAdmin, audit.AccountTarget(acc.ID, acc.Username), nil); err != nil {
+			return err
+		}
 		sess, err = s.newSession(ctx, tx, acc.ID)
 		return err
 	})
@@ -249,7 +260,7 @@ func (s *Service) Authenticate(ctx context.Context, token string) (Account, erro
 	err := s.db.QueryRowContext(ctx, `
 		SELECT a.id, a.username, a.role, a.must_change_password, s.created_at, s.last_seen_at
 		FROM sessions s JOIN accounts a ON a.id = s.account_id
-		WHERE s.token_hash = ?`, tokenHash).
+		WHERE s.token_hash = ? AND a.closed_at IS NULL`, tokenHash).
 		Scan(&acc.ID, &acc.Username, &acc.Role, &acc.MustChangePassword, &created, &lastSeen)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Account{}, ErrNoSession
@@ -329,9 +340,9 @@ func (s *Service) ChangePassword(ctx context.Context, acc Account, token, curren
 	return nil
 }
 
-// ResetPassword gives the account named username, whatever its case, a
-// generated temporary password to change at its next login, and ends all its
-// Sessions. It returns the temporary password and the account's username.
+// ResetPassword gives the open account named username, whatever its case, a
+// generated temporary password to change at its next login, ends all its
+// Sessions and cancels its Réinitialisation waiting, if any. It returns the temporary password and the account's username.
 func (s *Service) ResetPassword(ctx context.Context, username string) (password, name string, err error) {
 	password = randomCode(4)
 	hash, err := s.hasher.hash(ctx, password)
@@ -344,15 +355,21 @@ func (s *Service) ResetPassword(ctx context.Context, username string) (password,
 		// once instead of waiting when the server writes at the same time.
 		err := tx.QueryRowContext(ctx, `
 			UPDATE accounts SET password_hash = ?, must_change_password = 1, password_changed_at = ?
-			WHERE username_key = ? RETURNING id, username`, hash, s.now().Unix(), usernameKey(username)).
+			WHERE username_key = ? AND closed_at IS NULL RETURNING id, username`, hash, s.now().Unix(), usernameKey(username)).
 			Scan(&id, &name)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNoAccount
 		} else if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, "DELETE FROM sessions WHERE account_id = ?", id)
-		return err
+		if _, err = tx.ExecContext(ctx, "DELETE FROM sessions WHERE account_id = ?", id); err != nil {
+			return err
+		}
+		// One way in at a time: a Réinitialisation waiting no longer serves.
+		if err := s.cancelResets(ctx, tx, audit.Operator, "account_id = ?", id); err != nil {
+			return err
+		}
+		return s.record(ctx, tx, audit.Operator, audit.OperatorReset, audit.AccountTarget(id, name), nil)
 	})
 	if err != nil {
 		return "", "", err
@@ -385,7 +402,7 @@ func (s *Service) checkThrottle(key, username string) error {
 
 func (s *Service) findAccount(ctx context.Context, key string) (acc Account, passwordHash string, err error) {
 	err = s.db.QueryRowContext(ctx, `
-		SELECT id, username, role, must_change_password, password_hash FROM accounts WHERE username_key = ?`, key).
+		SELECT id, username, role, must_change_password, password_hash FROM accounts WHERE username_key = ? AND closed_at IS NULL`, key).
 		Scan(&acc.ID, &acc.Username, &acc.Role, &acc.MustChangePassword, &passwordHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Account{}, "", ErrNoAccount

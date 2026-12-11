@@ -190,13 +190,14 @@ func (s *server) receiveEnd(w http.ResponseWriter, r *http.Request, d devices.De
 		writeError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
+	// A malformed body is an invalid end, which the recordings package
+	// refuses after it has checked the Recording was not purged.
 	var body endBody
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Status == nil || body.Segments == nil {
-		writeError(w, http.StatusBadRequest, "invalid_request")
-		return
+	var end recordings.End
+	if err := json.NewDecoder(r.Body).Decode(&body); err == nil && body.Status != nil && body.Segments != nil {
+		end = recordings.End{Status: recordings.EndStatus(*body.Status), Segments: *body.Segments}
 	}
-	end, created, err := s.recordings.ReceiveEnd(r.Context(), d.ID, id,
-		recordings.End{Status: recordings.EndStatus(*body.Status), Segments: *body.Segments})
+	end, created, err := s.recordings.ReceiveEnd(r.Context(), d.ID, id, end)
 	if err != nil {
 		s.refuse(w, r, "end refused", d, err)
 		return
@@ -230,6 +231,7 @@ var refusals = []struct {
 	{recordings.ErrEndConflict, http.StatusConflict, "end_conflict", true},
 	{recordings.ErrEndInvalid, http.StatusBadRequest, "invalid_request", false},
 	{recordings.ErrStorageFull, http.StatusInsufficientStorage, "storage_full", false}, // logged once by recordings
+	{recordings.ErrRecordingPurged, http.StatusGone, "recording_deleted", true},
 }
 
 func (s *server) refuse(w http.ResponseWriter, r *http.Request, msg string, d devices.Device, err error) {

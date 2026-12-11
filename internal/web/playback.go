@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/acar-black-box/acar-server/internal/audit"
 	"github.com/acar-black-box/acar-server/internal/auth"
 	"github.com/acar-black-box/acar-server/internal/mp4"
 	"github.com/acar-black-box/acar-server/internal/recordings"
@@ -24,7 +25,12 @@ type playbackView struct {
 	Playable  bool // some Segment was received: there is something to play
 	Live      bool // no end received yet: the player starts at the live edge
 	Gaps      []gapView
-	Missing   string // the Segments missing as the page opens, for the state to say which arrived since
+	Missing   string    // the Segments missing as the page opens, for the state to say which arrived since
+	Base      string    // the address of the Recording
+	PurgeAt   time.Time // when the server purges it, if it is in the Trash
+	// Downloadable says some Segment on the timeline reads, as far as the
+	// server knows: there is something to download.
+	Downloadable bool
 }
 
 // gapView is a gap as the playback page lists it, and as its state gives it.
@@ -123,7 +129,8 @@ func heldRanges(w http.ResponseWriter, r *http.Request) ([][2]uint32, bool) {
 }
 
 // recordingFor reads the Recording in the address, and its timeline with the
-// Segments held as missing, or answers that there is none.
+// Segments held as missing, or answers that there is none: a Recording in the
+// Trash exists for an Admin only.
 func (s *server) recordingFor(w http.ResponseWriter, r *http.Request, acc auth.Account, held [][2]uint32) (recordings.Recording, recordings.Timeline, bool) {
 	id, err := segments.ParseRecordingID(r.PathValue("uuid"))
 	if err != nil {
@@ -131,6 +138,9 @@ func (s *server) recordingFor(w http.ResponseWriter, r *http.Request, acc auth.A
 		return recordings.Recording{}, recordings.Timeline{}, false
 	}
 	rec, tl, err := s.recordings.Timeline(r.Context(), id, held)
+	if err == nil && rec.Deleted() && !acc.IsAdmin() {
+		err = recordings.ErrNoRecording // only an Admin reaches the Trash
+	}
 	if errors.Is(err, recordings.ErrNoRecording) {
 		s.render(w, r, http.StatusNotFound, "notfound", pageData{Account: &acc})
 		return recordings.Recording{}, recordings.Timeline{}, false
@@ -155,9 +165,21 @@ func (s *server) playback(w http.ResponseWriter, r *http.Request, acc auth.Accou
 		Live:      rec.End == "",
 		Gaps:      gapViews(tl),
 		Missing:   missingRanges(tl),
+		Base:      base,
+	}
+	for _, e := range tl.Entries {
+		view.Downloadable = view.Downloadable || e.Kind == recordings.Playable
+	}
+	if rec.Deleted() {
+		view.PurgeAt = recordings.PurgeAt(rec.DeletedAt)
 	}
 	if view.Missing != "" {
 		view.Playlist += "?" + heldParam + "=" + view.Missing
+	}
+	// One Consultation per opening of the page, before it is sent.
+	if _, err := s.record(r.Context(), acc, audit.View, rec, nil); err != nil {
+		s.internalError(w, r, err)
+		return
 	}
 	s.render(w, r, http.StatusOK, "recording", pageData{Account: &acc, Playback: view})
 }

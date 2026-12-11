@@ -17,6 +17,7 @@ import (
 	_ "time/tzdata" // so that TZ works in a container without time zone files
 
 	"github.com/acar-black-box/acar-server/internal/api"
+	"github.com/acar-black-box/acar-server/internal/audit"
 	"github.com/acar-black-box/acar-server/internal/auth"
 	"github.com/acar-black-box/acar-server/internal/database"
 	"github.com/acar-black-box/acar-server/internal/devices"
@@ -29,7 +30,8 @@ import (
 // database is closed before Docker would kill the process.
 const shutdownTimeout = 8 * time.Second
 
-// purgeEvery is how often the server deletes expired Sessions and Pairings.
+// purgeEvery is how often the server deletes expired Sessions and Pairings,
+// and purges the Recordings that have waited long enough in the Trash.
 const purgeEvery = time.Hour
 
 // Set at build time with -ldflags "-X main.version=... -X main.commit=...".
@@ -108,14 +110,14 @@ func serve(ctx context.Context, cfg config, logger *slog.Logger, now func() time
 	purgeDone := make(chan struct{})
 	go func() {
 		defer close(purgeDone)
-		purge(ctx, accounts, devs, logger)
+		purge(ctx, accounts, devs, recs, logger)
 	}()
 	defer func() { <-purgeDone }() // before the database closes
 
 	mux := http.NewServeMux()
 	mux.Handle("GET /healthz", healthz(db, logger))
 	mux.Handle("/api/", api.Handler(devs, recs, logger))
-	mux.Handle("/", web.Handler(accounts, devs, recs, now, logger))
+	mux.Handle("/", web.Handler(audit.New(db), accounts, devs, recs, now, logger))
 
 	srv := &http.Server{
 		Handler:           mux,
@@ -152,9 +154,9 @@ func openDatabase(ctx context.Context, cfg config, logger *slog.Logger) (*databa
 	return db, nil
 }
 
-// purge deletes expired Sessions and Pairings now, then every purgeEvery,
-// until ctx is cancelled.
-func purge(ctx context.Context, accounts *auth.Service, devs *devices.Service, logger *slog.Logger) {
+// purge deletes expired Sessions and Pairings and purges the Recordings due,
+// now, then every purgeEvery, until ctx is cancelled.
+func purge(ctx context.Context, accounts *auth.Service, devs *devices.Service, recs *recordings.Service, logger *slog.Logger) {
 	ticker := time.NewTicker(purgeEvery)
 	defer ticker.Stop()
 	for {
@@ -163,6 +165,9 @@ func purge(ctx context.Context, accounts *auth.Service, devs *devices.Service, l
 		}
 		if err := devs.PurgePairings(ctx); err != nil && ctx.Err() == nil {
 			logger.Error("purging expired pairings", "err", err)
+		}
+		if err := recs.Purge(ctx); err != nil && ctx.Err() == nil {
+			logger.Error("purging recordings from the trash", "err", err)
 		}
 		select {
 		case <-ctx.Done():

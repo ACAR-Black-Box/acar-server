@@ -1,0 +1,17 @@
+{{define "title"}}Inviter quelqu'un{{end}}
+{{define "content"}}
+<h1>Inviter quelqu'un</h1>
+<p>Le serveur fait un lien, valable 7 jours et une seule fois, que vous transmettez vous-même. La personne qui l'ouvre choisit son nom d'utilisateur et son mot de passe.</p>
+{{template "error" .}}
+<form method="post" action="/comptes/inviter">
+<label for="role">Rôle</label>
+<select id="role" name="role">
+<option value="reader"{{if ne .Role "admin"}} selected{{end}}>Lecteur : liste, regarde et télécharge les enregistrements</option>
+<option value="admin"{{if eq .Role "admin"}} selected{{end}}>Admin : gère aussi les comptes, les appareils et la corbeille</option>
+</select>
+<label for="mention">Pour qui <small>(une note pour vous, que la personne ne voit pas)</small></label>
+<input id="mention" name="mention" value="{{.Mention}}" required maxlength="64" placeholder="Pour l'assurance">
+<button type="submit">Créer le lien</button>
+</form>
+<p><a href="/comptes">Annuler</a></p>
+{{end}}

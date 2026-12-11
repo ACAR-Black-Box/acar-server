@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/acar-black-box/acar-server/internal/audit"
 	"github.com/acar-black-box/acar-server/internal/auth"
 	"github.com/acar-black-box/acar-server/internal/database"
 )
@@ -159,9 +160,17 @@ func (s *Service) Get(ctx context.Context, id int64) (Device, error) {
 // request on. Revoking a revoked Device changes nothing.
 func (s *Service) Revoke(ctx context.Context, by auth.Account, id int64) error {
 	var name string
-	err := s.db.QueryRowContext(ctx, `
-		UPDATE devices SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL RETURNING name`,
-		s.now().Unix(), by.ID, id).Scan(&name)
+	now := s.now()
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		if err := tx.QueryRowContext(ctx, `
+			UPDATE devices SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL RETURNING name`,
+			now.Unix(), by.ID, id).Scan(&name); err != nil {
+			return err
+		}
+		_, err := audit.Record(ctx, tx, audit.Entry{At: now, Actor: audit.Account(by.ID, by.Username),
+			Action: audit.DeviceRevoked, Target: audit.Device(id, name)})
+		return err
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		_, err = s.Get(ctx, id) // already revoked, or unknown
 		return err

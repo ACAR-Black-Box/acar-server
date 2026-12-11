@@ -1,0 +1,49 @@
+{{define "title"}}Journal{{end}}
+{{define "main-class"}} class="wide"{{end}}
+{{define "content"}}
+<h1>Journal</h1>
+<p>Qui a fait quoi dans l'interface, de la plus récente à la plus ancienne entrée. Rien ne peut y modifier ni y effacer une entrée.</p>
+{{with .Journal}}
+<form method="get" action="/journal" class="filters">
+<label>Compte
+<select name="compte">
+<option value="">Tous</option>
+{{range .Accounts}}<option value="{{.Value}}"{{if eq .Value $.Journal.Filter.Account}} selected{{end}}>{{.Label}}</option>
+{{end}}</select>
+</label>
+<label>Action
+<select name="action">
+<option value="">Toutes</option>
+{{range .Actions}}<option value="{{.Value}}"{{if eq .Value $.Journal.Filter.Action}} selected{{end}}>{{.Label}}</option>
+{{end}}</select>
+</label>
+{{with .Filter.Recording}}<input type="hidden" name="enregistrement" value="{{.}}"><span>Enregistrement <code>{{.}}</code></span>{{end}}
+<button type="submit">Filtrer</button>
+{{if .Filtered}}<a href="/journal">Tout afficher</a>{{end}}
+</form>
+{{if .Entries}}
+<table class="journal">
+<thead>
+<tr><th>N°</th><th>Date</th><th>Auteur</th><th>Action</th><th>Cible</th><th>Détails</th></tr>
+</thead>
+<tbody>
+{{range .Entries}}
+<tr data-entry="{{.ID}}" id="entree-{{.ID}}">
+<td>{{.ID}}</td>
+<td><time datetime="{{iso .At}}">{{utc .At}}</time></td>
+<td>{{.Author}}</td>
+<td>{{.Label}}</td>
+<td>{{if eq .Target.Kind "recording"}}{{if .Link}}<a href="{{.Link}}">{{end}}Enregistrement du <time datetime="{{iso .Target.StartedAt}}">{{utc .Target.StartedAt}}</time> ({{.Target.Device}}){{if .Link}}</a>{{end}}{{else}}{{.TargetText}}{{end}}</td>
+<td>{{.Details}}{{with .StartedAt}}commencé à l'entrée n° {{.}}{{end}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{with .OlderURL}}<p class="more"><a class="older" href="{{.}}">Plus anciennes</a></p>{{end}}
+{{else}}
+<p class="empty">Aucune entrée{{if .Filtered}} ne correspond à ces filtres{{end}}.</p>
+{{end}}
+{{end}}
+{{end}}
+{{define "scripts"}}<script src="/static/recordings.js"></script>
+{{end}}

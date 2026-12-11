@@ -1,0 +1,78 @@
+{{define "title"}}Comptes{{end}}
+{{define "main-class"}} class="wide"{{end}}
+{{define "content"}}
+<h1>Comptes</h1>
+{{template "error" .}}
+<p><a class="button" href="/comptes/inviter">Inviter quelqu'un</a></p>
+{{with .AccountList}}
+<table class="accounts">
+<thead>
+<tr><th>Nom</th><th>Rôle</th><th>Créé</th><th>Origine</th><th>Actions</th></tr>
+</thead>
+<tbody>
+{{range .Open}}
+<tr data-account="{{.ID}}">
+<td>{{.Username}}</td>
+<td>{{role .Role}}</td>
+<td><time datetime="{{iso .CreatedAt}}">{{utc .CreatedAt}}</time></td>
+<td>{{with .Origin}}Invité par {{.CreatedBy}} le <time datetime="{{iso .CreatedAt}}">{{utc .CreatedAt}}</time><br><small>« {{.Mention}} », {{role .Role}}</small>{{else}}Code d'installation{{end}}</td>
+<td>{{if eq .ID $.Account.ID}}<small>vous</small>{{else}}
+<form method="post" action="/comptes/{{.ID}}/role" class="inline">
+<input type="hidden" name="role" value="{{if eq .Role "admin"}}reader{{else}}admin{{end}}">
+<button type="submit" class="link">Passer {{if eq .Role "admin"}}Lecteur{{else}}Admin{{end}}</button>
+</form>
+<form method="post" action="/comptes/{{.ID}}/reinitialiser" class="inline"><button type="submit" class="link">Réinitialiser le mot de passe</button></form>
+<a class="danger" href="/comptes/{{.ID}}/fermer">Fermer</a>
+{{end}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+
+<h2>Invitations en attente</h2>
+{{with .Invitations}}
+<table class="invitations">
+<thead>
+<tr><th>Pour</th><th>Rôle</th><th>Créée</th><th>Expiration</th><th>Actions</th></tr>
+</thead>
+<tbody>
+{{range .}}
+<tr data-invitation="{{.ID}}">
+<td>{{.Mention}}</td>
+<td>{{role .Role}}</td>
+<td>par {{.CreatedBy}}<br><small><time datetime="{{iso .CreatedAt}}">{{utc .CreatedAt}}</time></small></td>
+<td>{{if .Expired $.AccountList.Now}}Expirée le{{else}}Expire le{{end}} <time datetime="{{iso .Expires}}">{{utc .Expires}}</time></td>
+<td>
+<form method="post" action="/comptes/invitations/{{.ID}}/renouveler" class="inline"><button type="submit" class="link">Renouveler</button></form>
+<form method="post" action="/comptes/invitations/{{.ID}}/annuler" class="inline"><button type="submit" class="link danger">Annuler</button></form>
+</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{else}}
+<p class="empty">Aucune invitation en attente.</p>
+{{end}}
+
+{{with .Closed}}
+<h2>Comptes fermés</h2>
+<table class="accounts">
+<thead>
+<tr><th>Nom</th><th>Rôle</th><th>Créé</th><th>Fermé</th></tr>
+</thead>
+<tbody>
+{{range .}}
+<tr class="closed" data-account="{{.ID}}">
+<td>{{.Username}}</td>
+<td>{{role .Role}}</td>
+<td><time datetime="{{iso .CreatedAt}}">{{utc .CreatedAt}}</time></td>
+<td>Fermé le <time datetime="{{iso .ClosedAt}}">{{utc .ClosedAt}}</time><br><small>par {{.ClosedBy}}</small></td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{end}}
+{{end}}
+{{end}}
+{{define "scripts"}}<script src="/static/recordings.js"></script>
+{{end}}

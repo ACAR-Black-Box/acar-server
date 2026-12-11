@@ -1,0 +1,12 @@
+{{define "title"}}Fermer un compte{{end}}
+{{define "content"}}
+{{with .Target}}
+<h1>Fermer le compte « {{.Username}} » ?</h1>
+<p>Ce compte ({{role .Role}}) ne pourra plus se connecter, dès maintenant : toutes ses sessions sont fermées. C'est définitif : un compte fermé ne se rouvre pas.</p>
+<p>Son nom d'utilisateur redevient libre pour une nouvelle invitation. Ce qu'il a fait reste lisible au journal d'audit, et les appareils qu'il a appairés ne changent pas.</p>
+<form method="post" action="/comptes/{{.ID}}/fermer">
+<button type="submit" class="danger">Fermer le compte</button>
+</form>
+<p><a href="/comptes">Annuler</a></p>
+{{end}}
+{{end}}

@@ -188,3 +188,13 @@ h2 { font-size: 1.1rem; }
 .gaps li.missing, .gaps li.altered { margin: 0.2rem 0; }
 .gaps li.altered a { color: var(--error-fg); }
 .gaps li.none { color: var(--muted); list-style: none; }
+
+form.inline { display: inline; margin-right: 0.75rem; }
+form.inline button { margin: 0; }
+button.link.danger { color: var(--error-fg); background: none; }
+tr.closed td { color: var(--muted); }
+.link-box code { display: block; padding: 0.6rem 0.8rem; word-break: break-all; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.banner.trash { margin: 1rem 0; }
+.actions { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; }
+.actions form { margin: 0; }
+.actions button { margin: 0; }

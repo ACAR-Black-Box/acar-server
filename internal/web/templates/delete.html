@@ -1,0 +1,19 @@
+{{define "title"}}Supprimer un enregistrement{{end}}
+{{define "content"}}
+{{with .Deletion}}
+<h1>Supprimer l'enregistrement du <time datetime="{{iso .StartedAt}}">{{utc .StartedAt}}</time> ?</h1>
+<dl class="recording-info">
+<dt>Appareil</dt><dd>{{.Device}}</dd>
+<dt>Durée</dt><dd>{{clock .Duration}}</dd>
+<dt>Réception</dt><dd>{{.ReceptionAndEnd}}</dd>
+</dl>
+<p>Il disparaîtra de la liste pour tous les comptes et ira à la Corbeille. Il y sera effacé pour de bon le <time datetime="{{iso .PurgeAt}}">{{utc .PurgeAt}}</time>, sauf Restauration par un Admin d'ici là : rien ne permet d'avancer cet effacement.</p>
+<p>Les segments que le téléphone enverra encore pour lui d'ici là seront gardés.</p>
+<form method="post" action="/enregistrements/{{.ID}}/supprimer">
+<button type="submit" class="danger">Supprimer l'enregistrement</button>
+</form>
+<p><a href="/enregistrements/{{.ID}}">Annuler</a></p>
+{{end}}
+{{end}}
+{{define "scripts"}}<script src="/static/recordings.js"></script>
+{{end}}

@@ -1,0 +1,14 @@
+{{define "title"}}Nouveau mot de passe{{end}}
+{{define "content"}}
+<h1>Nouveau mot de passe</h1>
+<p>Choisissez le nouveau mot de passe du compte <strong>{{.Username}}</strong>.</p>
+{{template "error" .}}
+<form method="post" action="/reinitialisation/{{.Token}}">
+<input type="hidden" name="username" value="{{.Username}}" autocomplete="username">
+<label for="password">Nouveau mot de passe <small>(12 caractères au moins)</small></label>
+<input id="password" name="password" type="password" required minlength="12" maxlength="256" autocomplete="new-password">
+<label for="password_confirm">Confirmez le nouveau mot de passe</label>
+<input id="password_confirm" name="password_confirm" type="password" required minlength="12" maxlength="256" autocomplete="new-password">
+<button type="submit">Changer le mot de passe</button>
+</form>
+{{end}}

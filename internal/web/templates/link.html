@@ -1,0 +1,19 @@
+{{define "title"}}Lien à transmettre{{end}}
+{{define "content"}}
+{{with .Link}}
+{{if .Reset}}
+<h1>Réinitialisation de « {{.Account}} »</h1>
+<p>L'ancien mot de passe ne marche plus et toutes les sessions de ce compte sont fermées. Transmettez ce lien à son titulaire : il y choisira un nouveau mot de passe.</p>
+{{else}}
+<h1>Invitation « {{.Mention}} »</h1>
+<p>Transmettez ce lien à la personne invitée : elle y choisira son nom d'utilisateur et son mot de passe, et aura le rôle {{role .Role}}.</p>
+{{end}}
+<p class="link-box"><code id="link">{{.URL}}</code></p>
+<p><button type="button" id="copy" data-target="link">Copier</button> <span id="copied" role="status"></span></p>
+<p class="notice">Ce lien ne sera plus affiché : copiez-le maintenant. Il sert une seule fois, jusqu'au <time datetime="{{iso .Expires}}">{{utc .Expires}}</time>.</p>
+{{end}}
+<p><a href="/comptes">Retour aux comptes</a></p>
+{{end}}
+{{define "scripts"}}<script src="/static/recordings.js"></script>
+<script src="/static/copy.js"></script>
+{{end}}

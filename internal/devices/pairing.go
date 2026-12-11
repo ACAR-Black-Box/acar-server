@@ -14,6 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/acar-black-box/acar-server/internal/audit"
 	"github.com/acar-black-box/acar-server/internal/auth"
 )
 
@@ -249,7 +250,12 @@ func (s *Service) Pair(ctx context.Context, pairingToken, uploadToken, model, ap
 			return err
 		}
 		created = true
-		d, err = getDevice(ctx, tx, deviceID.Int64)
+		if d, err = getDevice(ctx, tx, deviceID.Int64); err != nil {
+			return err
+		}
+		// In the name of the Admin who made the Pairing.
+		_, err = audit.Record(ctx, tx, audit.Entry{At: now, Actor: audit.Account(createdBy, d.PairedBy),
+			Action: audit.DevicePaired, Target: audit.Device(d.ID, d.Name)})
 		return err
 	})
 	if err != nil {

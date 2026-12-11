@@ -13,7 +13,10 @@
 {{with .Account}}
 <nav>
 <a href="/">Enregistrements</a>
-{{if .IsAdmin}}<a href="/appareils">Appareils</a>{{end}}
+{{if .IsAdmin}}<a href="/appareils">Appareils</a>
+<a href="/comptes">Comptes</a>
+<a href="/corbeille">Corbeille</a>
+<a href="/journal">Journal</a>{{end}}
 <span class="who">{{.Username}}</span>
 <a href="/compte/mot-de-passe">Changer mon mot de passe</a>
 <form method="post" action="/logout"><button type="submit" class="link">Se déconnecter</button></form>
@@ -42,6 +45,11 @@
 {{- else if eq . "name_invalid"}}Donnez à l'appareil un nom de 1 à 64 caractères.
 {{- else if eq . "name_taken"}}Un appareil ou un appairage en cours porte déjà ce nom. Révoquez l'ancien appareil, ou choisissez un autre nom.
 {{- else if eq . "address_invalid"}}L'adresse doit commencer par http:// ou https://, suivie du nom ou de l'IP du serveur et éventuellement de son port, sans chemin : par exemple http://100.64.0.7:8080 ou https://acar.example.com.
+{{- else if eq . "username_taken"}}Ce nom d'utilisateur est déjà pris. Choisissez-en un autre.
+{{- else if eq . "mention_invalid"}}Dites pour qui est l'invitation, en 1 à 64 caractères.
+{{- else if eq . "role_invalid"}}Choisissez le rôle Lecteur ou Admin.
+{{- else if eq . "last_admin"}}C'est le dernier Admin : le serveur ne peut pas rester sans Admin.
+{{- else if eq . "self"}}Vous ne pouvez ni changer votre propre rôle, ni fermer ou réinitialiser votre propre compte.
 {{- else if eq . "busy"}}Le serveur est trop occupé. Réessayez dans quelques instants.
 {{- else}}Une erreur est survenue. Réessayez.
 {{- end -}}

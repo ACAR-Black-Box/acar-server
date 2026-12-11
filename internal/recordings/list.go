@@ -36,7 +36,12 @@ type Recording struct {
 	Missing       int64
 	Altered       int64
 	LastSegmentAt time.Time // reception of its latest Segment; zero if none
+	DeletedAt     time.Time // zero unless in the Trash
+	DeletedBy     string    // the username of the Admin who deleted it
 }
+
+// Deleted reports whether the Recording is in the Trash.
+func (r Recording) Deleted() bool { return !r.DeletedAt.IsZero() }
 
 // querier is the database or a transaction.
 type querier interface {
@@ -117,14 +122,15 @@ type Filter struct {
 const selectRecordings = `
 	SELECT r.id, r.uuid, r.device_id, d.name, COALESCE(d.revoked_at, 0), COALESCE(r.mode, 0), r.started_at,
 	       r.duration_ms, r.end_status, r.end_segments, r.received_segments, r.highest_segment,
-	       r.altered_segments, r.last_segment_at
+	       r.altered_segments, r.last_segment_at, COALESCE(r.deleted_at, 0), COALESCE(del.username, '')
 	FROM recordings r
-	JOIN devices d ON d.id = r.device_id`
+	JOIN devices d ON d.id = r.device_id
+	LEFT JOIN accounts del ON del.id = r.deleted_by`
 
 // List returns the Recordings f chooses, the newest first, at most limit of
-// them, and whether there are more.
+// them, and whether there are more. Those in the Trash are left out.
 func (s *Service) List(ctx context.Context, f Filter, limit int) (list []Recording, more bool, err error) {
-	var where []string
+	where := []string{"r.deleted_at IS NULL"}
 	var args []any
 	if f.DeviceID != 0 {
 		where, args = append(where, "r.device_id = ?"), append(args, f.DeviceID)
@@ -147,11 +153,7 @@ func (s *Service) List(ctx context.Context, f Filter, limit int) (list []Recordi
 		where = append(where, "(r.started_at, r.id) < (SELECT started_at, id FROM recordings WHERE uuid = ?)")
 		args = append(args, f.Before.String())
 	}
-	query := selectRecordings
-	if len(where) > 0 {
-		query += " WHERE " + strings.Join(where, " AND ")
-	}
-	query += " ORDER BY r.started_at DESC, r.id DESC LIMIT ?"
+	query := selectRecordings + " WHERE " + strings.Join(where, " AND ") + " ORDER BY r.started_at DESC, r.id DESC LIMIT ?"
 	args = append(args, limit+1)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -173,12 +175,12 @@ func (s *Service) List(ctx context.Context, f Filter, limit int) (list []Recordi
 
 func scanRecording(row interface{ Scan(...any) error }) (Recording, int64, error) {
 	var r Recording
-	var recID, revokedAt, startedAt, durationMs int64
+	var recID, revokedAt, startedAt, durationMs, deletedAt int64
 	var uuid string
 	var endStatus sql.NullString
 	var endSegments, highest, lastSegmentAt sql.NullInt64
 	err := row.Scan(&recID, &uuid, &r.DeviceID, &r.DeviceName, &revokedAt, &r.Mode, &startedAt, &durationMs,
-		&endStatus, &endSegments, &r.Received, &highest, &r.Altered, &lastSegmentAt)
+		&endStatus, &endSegments, &r.Received, &highest, &r.Altered, &lastSegmentAt, &deletedAt, &r.DeletedBy)
 	if err != nil {
 		return Recording{}, 0, err
 	}
@@ -187,6 +189,9 @@ func scanRecording(row interface{ Scan(...any) error }) (Recording, int64, error
 	}
 	if revokedAt != 0 {
 		r.DeviceRevokedAt = time.Unix(revokedAt, 0)
+	}
+	if deletedAt != 0 {
+		r.DeletedAt = time.Unix(deletedAt, 0)
 	}
 	r.StartedAt = time.UnixMilli(startedAt)
 	r.Duration = time.Duration(durationMs) * time.Millisecond

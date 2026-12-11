@@ -1,0 +1,15 @@
+{{define "title"}}Invitation{{end}}
+{{define "content"}}
+<h1>Invitation</h1>
+<p>Vous êtes invité à rejoindre ce serveur ACAR comme <strong>{{role .Role}}</strong>{{if eq .Role "admin"}} : vous pourrez regarder et télécharger les enregistrements, et gérer les comptes, les appareils et la corbeille{{else}} : vous pourrez lister, regarder et télécharger les enregistrements{{end}}. Choisissez votre nom d'utilisateur et votre mot de passe.</p>
+{{template "error" .}}
+<form method="post" action="/invitation/{{.Token}}">
+<label for="username">Nom d'utilisateur</label>
+<input id="username" name="username" value="{{.Username}}" required maxlength="64" autocomplete="username" autocapitalize="none" spellcheck="false">
+<label for="password">Mot de passe <small>(12 caractères au moins)</small></label>
+<input id="password" name="password" type="password" required minlength="12" maxlength="256" autocomplete="new-password">
+<label for="password_confirm">Confirmez le mot de passe</label>
+<input id="password_confirm" name="password_confirm" type="password" required minlength="12" maxlength="256" autocomplete="new-password">
+<button type="submit">Créer mon compte</button>
+</form>
+{{end}}

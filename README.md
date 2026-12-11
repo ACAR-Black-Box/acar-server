@@ -33,6 +33,20 @@ On a NAS, the same line shows in the container's log view. Open `/setup` on the 
 
 The web interface is in French. A login lasts as long as you come back at least once a week, for 30 days at most.
 
+## Accounts: Admins and Readers
+
+An account is either an **Admin**, who manages accounts and phones, deletes and restores recordings and reads the audit log, or a **Lecteur** (Reader), who lists, watches and downloads every recording of every phone and manages nothing: the pages it may not use do not exist for it.
+
+To give someone access, open **Comptes** and click **Inviter quelqu'un**: choose the role and say who it is for (a note for you, such as « Pour l'assurance »). The server shows a link, once, with a **Copier** button: hand it over yourself (the server sends no e-mail). It serves once, for 7 days; the person who opens it chooses a username and a password and is logged in. Waiting and expired invitations are listed under **Comptes**, where you can renew one (a new link for 7 more days; the old one stops working) or cancel it. An invitation only stands while the Admin who made it is an Admin: demoting or closing them cancels it.
+
+From the same page, an Admin can:
+
+- switch an account between Lecteur and Admin, effective at its next request;
+- **Réinitialiser le mot de passe**: the account's password stops working and its sessions end at once, and a link, shown once and valid 7 days, lets its holder choose a new one;
+- **Fermer** (close) an account, after a confirmation page: it can no longer log in, for good, and its username is free again; what it did stays in the audit log.
+
+No one can demote or close the last Admin, nor change their own role or close their own account.
+
 ## Pair a phone
 
 In the web interface, open **Appareils** and click **Appairer un téléphone**. Give the phone a name (« Téléphone de Léa »), check the address the phone will use to reach the server, and the server shows a QR code to scan with the ACAR app within 10 minutes. The page says « Appairé » as soon as the phone has scanned it.
@@ -41,7 +55,7 @@ The address is the one the phone can reach, which is not always the one your bro
 
 Each name must be unique among the paired phones (Devices) that can send. To cut off a lost or stolen phone, click **Révoquer** next to it in the list: from its next request on, it can send nothing more, for good. What it already sent is kept, and it stays in the list, greyed out; its name is free again, to pair the same phone after a reinstall.
 
-A phone can only send recordings: its token gives access to no page of the web interface, and lets it neither list, read nor delete anything.
+A phone can only send recordings: its token gives access to no page of the web interface, and lets it neither list, read, download nor delete anything.
 
 ## Watch recordings
 
@@ -50,6 +64,20 @@ Any logged-in account sees the recordings on the home page, newest first, 50 per
 Click a recording to watch it in the browser, decrypted on the fly: nothing in clear is ever written to the disk. A recording under way opens live and follows what the phone sends, a few seconds behind. Holes are never hidden: they are listed under the player, and the player jumps over them with a banner. Playback needs nothing from the Internet: its player ([hls.js](https://github.com/video-dev/hls.js), Apache-2.0) is served by the server itself.
 
 A Segment whose file in the data folder no longer matches what the phone sent, or is gone, is shown « altéré » and logged as an error once found (`msg="segment altered"`): look at the disk, or at whoever changed the data folder.
+
+**Télécharger** gives the recording as one MP4 file (`.m4a` for an audio recording), named after its start and its phone (`ACAR 2026-12-11 14-32-05 Téléphone de Léa.mp4`, in the server's `TZ`), which plays in VLC, Firefox, Chrome and the players of Windows and macOS. Holes stay holes, at their place in time; the image keeps its rotation. The file holds what the server has when the download starts, a recording under way included, and is made as it goes, decrypted in memory: nothing in clear is written to the disk.
+
+## Delete a recording: the Trash
+
+An Admin can delete a recording, whatever its state, from its page, after a confirmation. It leaves the list for every account and goes to the **Corbeille** (Trash), where an Admin can still watch, download and restore it, whole: the Segments the phone sends meanwhile are kept. Seven days after the deletion the server purges it for good, by itself (at startup, then every hour): its Segments and everything it knew of it go, but its id, so that a phone sending it again gets `410 recording_deleted` and it never comes back.
+
+Nothing in the interface empties the Trash or purges a recording sooner: a stolen or misused Admin account cannot destroy a recording at once. **The space of a deleted recording only comes back at its purge, 7 days later**: plan the disk for it (the 100 MB margin below can refuse Segments meanwhile).
+
+## Audit log
+
+The **Journal** page, for Admins only, lists who did what in the web interface, the newest first, 50 a page: each opening of a recording's page, each download (and its interruption, if the file was cut short), deletion, restoration and purge, invitations, role changes, password resets (by an Admin or by the Operator with `reset-password`), closures, pairings and revocations. Filter it by account, by action or by recording (the **Historique** link of a recording's page); the filters are in the page's address. Each entry keeps the names of its author and target as they were, so it stays readable after a closure or a purge. Logins are not in it.
+
+Nothing in the interface can change or erase an entry: the database refuses it. This holds against the application, not against whoever holds the machine and its data folder.
 
 ## Back up the data folder
 
@@ -67,7 +95,7 @@ If the only Admin has lost their password, give them a temporary one from the ma
 docker compose exec acar-server /acar-server reset-password admin
 ```
 
-The command prints a generated temporary password. Every session of that account is logged out, and the password must be changed at the next login. An unknown username makes the command fail without changing anything.
+The command prints a generated temporary password. Every session of that account is logged out, the password must be changed at the next login, and any reset link an Admin made for that account stops working; the audit log records it. An unknown or closed username makes the command fail without changing anything. When an Admin can still log in, a **Réinitialiser le mot de passe** link from the **Comptes** page does the same without the machine.
 
 ## Configuration
 
@@ -131,9 +159,10 @@ The body is the whole Segment file, as described in the app's `docs/segment-form
 | `409 recording_conflict` | The Recording was started by another phone, or in another mode. | keeps it. |
 | `409 segment_conflict` | Another Segment is already kept under this number; it stays. | keeps it. |
 | `409 segment_beyond_end` | Numbered past the end the phone sent for this Recording. | keeps it. |
+| `410 recording_deleted` | The Recording was deleted and purged: the server wants nothing more of it. | stops sending it. |
 | `507 storage_full` | The server's disk is almost full. | keeps it and tries later. |
 
-The checks come in that order, after the upload token's. A Segment already kept gets its Receipt even when the disk is full.
+The checks come in that order, after the upload token's; `410` comes as soon as the Recording is known, before any conflict, whatever the phone. A Recording in the Trash, not yet purged, still gets its Receipts. A Segment already kept gets its Receipt even when the disk is full.
 
 ### End a Recording
 
@@ -143,7 +172,7 @@ Authorization: Bearer <upload token>
 {"status": "finished", "segments": 12}
 ```
 
-`status` is `finished` (stopped by the user) or `interrupted` (cut short, found at the app's next launch); `segments` is the number of Segments of the Recording, 0 or more. The end may come before the Segments. It answers the end kept, `201` the first time and `200` when the same end is sent again; `400 invalid_request` for a malformed UUID or body, `409 recording_conflict` for another phone's Recording, and `409 end_conflict` for an end other than the one already kept, or one that leaves out a Segment already kept: the first end stands.
+`status` is `finished` (stopped by the user) or `interrupted` (cut short, found at the app's next launch); `segments` is the number of Segments of the Recording, 0 or more. The end may come before the Segments. It answers the end kept, `201` the first time and `200` when the same end is sent again; `400 invalid_request` for a malformed UUID or body, `409 recording_conflict` for another phone's Recording, and `409 end_conflict` for an end other than the one already kept, or one that leaves out a Segment already kept: the first end stands. For a Recording purged, it answers `410 recording_deleted`, whatever the body.
 
 Every request that passes the upload token, whether accepted or not, updates the phone's **Dernière activité** in the **Appareils** page.
 

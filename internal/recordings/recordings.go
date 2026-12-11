@@ -1,8 +1,10 @@
 // Package recordings keeps the Segments that Devices send, filed by
 // Recording, and the ends of their Recordings. A Segment is opened with the
 // server's key before it is kept, but kept as received, encrypted, byte for
-// byte (ADR 0004); once kept it never changes. Every decision that depends on
-// the time asks the clock it was given.
+// byte (ADR 0004); once kept it never changes. It lists, plays and downloads
+// them, keeps the Trash and purges what has waited there long enough
+// (ADR 0006). Every decision that depends on the time asks the clock it was
+// given.
 package recordings
 
 import (
@@ -68,6 +70,12 @@ func Open(ctx context.Context, db *database.DB, dataDir string, key hpke.Private
 	if err := s.readMedia(ctx); err != nil {
 		return nil, fmt.Errorf("reading the Segments received before the server placed them on a timeline: %w", err)
 	}
+	if err := s.removePurgedFolders(ctx); err != nil {
+		return nil, fmt.Errorf("removing the folders of purged recordings: %w", err)
+	}
+	if err := s.Purge(ctx); err != nil {
+		return nil, err
+	}
 	return s, nil
 }
 
@@ -114,7 +122,7 @@ type Receipt struct {
 }
 
 // Receive keeps a Segment file sent by the Device deviceID, if it opens with
-// the server's key, and returns its Receipt. created is false when the same
+// the server's key and its Recording was not purged, and returns its Receipt. created is false when the same
 // Segment was already kept: the Receipt is then the first one. Errors from
 // the segments package say why a file is not a Segment the server can open.
 // A Segment whose MP4 cannot be read is kept all the same, and found altered
@@ -127,6 +135,11 @@ func (s *Service) Receive(ctx context.Context, deviceID int64, file []byte) (r R
 	sum := sha256.Sum256(file)
 	defer s.locks.lock(h.Recording)()
 
+	if purged, err := s.purged(ctx, h.Recording); err != nil {
+		return Receipt{}, false, err
+	} else if purged {
+		return Receipt{}, false, ErrRecordingPurged
+	}
 	rec, found, err := s.find(ctx, h.Recording)
 	if err != nil {
 		return Receipt{}, false, err
@@ -295,13 +308,18 @@ type End struct {
 const maxSegments = 1 << 32
 
 // ReceiveEnd keeps the end of Recording id, sent by the Device deviceID, and
-// returns it. It may come before any Segment, and then starts the Recording.
+// returns it; for a Recording purged, whatever the end, ErrRecordingPurged. It may come before any Segment, and then starts the Recording.
 // created is false when the same end was already kept.
 func (s *Service) ReceiveEnd(ctx context.Context, deviceID int64, id segments.RecordingID, end End) (kept End, created bool, err error) {
+	defer s.locks.lock(id)()
+	if purged, err := s.purged(ctx, id); err != nil {
+		return End{}, false, err
+	} else if purged {
+		return End{}, false, ErrRecordingPurged
+	}
 	if end.Status != Finished && end.Status != Interrupted || end.Segments < 0 || end.Segments > maxSegments {
 		return End{}, false, ErrEndInvalid
 	}
-	defer s.locks.lock(id)()
 
 	rec, found, err := s.find(ctx, id)
 	if err != nil {

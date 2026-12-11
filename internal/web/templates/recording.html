@@ -2,6 +2,12 @@
 {{define "main-class"}} class="wide"{{end}}
 {{define "content"}}
 {{with .Playback}}
+{{if not .PurgeAt.IsZero}}
+<div class="banner trash notice" role="status">
+<p>Dans la Corbeille : effacé le <time datetime="{{iso .PurgeAt}}">{{utc .PurgeAt}}</time> sauf Restauration.</p>
+<form method="post" action="{{.Base}}/restaurer" class="inline"><button type="submit">Restaurer</button></form>
+</div>
+{{end}}
 {{with .Recording}}
 <h1>Enregistrement du <time datetime="{{iso .StartedAt}}">{{utc .StartedAt}}</time>{{if .Audio}} <span class="tag">Audio</span>{{end}}</h1>
 <dl class="recording-info">
@@ -10,6 +16,11 @@
 <dt>Réception</dt><dd id="reception">{{.ReceptionAndEnd}}</dd>
 </dl>
 {{end}}
+<p class="actions">
+{{if .Downloadable}}<a class="button" href="{{.Base}}/telecharger" download>Télécharger</a>{{end}}
+{{if $.Account.IsAdmin}}<a href="/journal?enregistrement={{.Recording.ID}}">Historique</a>
+{{if .PurgeAt.IsZero}}<a class="danger" href="{{.Base}}/supprimer">Supprimer</a>{{end}}{{end}}
+</p>
 {{if .Playable}}
 <div id="player" data-playlist="{{.Playlist}}" data-state="{{.State}}" data-missing="{{.Missing}}"{{if .Live}} data-live{{end}}>
 {{if .Recording.Audio}}<audio controls preload="metadata"></audio>{{else}}<video controls playsinline preload="metadata"></video>{{end}}
