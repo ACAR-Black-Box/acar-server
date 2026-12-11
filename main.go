@@ -20,6 +20,7 @@ import (
 	"github.com/acar-black-box/acar-server/internal/auth"
 	"github.com/acar-black-box/acar-server/internal/database"
 	"github.com/acar-black-box/acar-server/internal/devices"
+	"github.com/acar-black-box/acar-server/internal/recordings"
 	"github.com/acar-black-box/acar-server/internal/web"
 )
 
@@ -100,6 +101,10 @@ func serve(ctx context.Context, cfg config, logger *slog.Logger, now func() time
 	if err != nil {
 		return err
 	}
+	recs, err := recordings.Open(ctx, db, cfg.dataDir, devs.PrivateKey(), now, freeSpace, logger)
+	if err != nil {
+		return err
+	}
 	purgeDone := make(chan struct{})
 	go func() {
 		defer close(purgeDone)
@@ -109,7 +114,7 @@ func serve(ctx context.Context, cfg config, logger *slog.Logger, now func() time
 
 	mux := http.NewServeMux()
 	mux.Handle("GET /healthz", healthz(db, logger))
-	mux.Handle("/api/", api.Handler(devs, logger))
+	mux.Handle("/api/", api.Handler(devs, recs, logger))
 	mux.Handle("/", web.Handler(accounts, devs, now, logger))
 
 	srv := &http.Server{

@@ -43,6 +43,10 @@ func Open(ctx context.Context, db *database.DB, now func() time.Time, logger *sl
 // PublicKey is the key Devices encrypt their Segments for.
 func (s *Service) PublicKey() []byte { return s.key.PublicKey().Bytes() }
 
+// PrivateKey opens the Segments Devices send. It is the server's only key
+// (ADR 0003).
+func (s *Service) PrivateKey() hpke.PrivateKey { return s.key }
+
 // Fingerprint identifies the server's public key, for people to compare.
 func (s *Service) Fingerprint() string { return fingerprint(s.PublicKey()) }
 
@@ -54,7 +58,7 @@ type Device struct {
 	AppVersion string
 	PairedAt   time.Time
 	PairedBy   string    // username of the Admin who made the Pairing
-	LastSeen   time.Time // last upload; zero until uploads are recorded (#10)
+	LastSeen   time.Time // last request that passed authentication; zero if none yet
 	RevokedAt  time.Time // zero while the Device may upload
 	RevokedBy  string
 }
@@ -114,7 +118,8 @@ var (
 
 // Authenticate returns the Device whose Upload token is uploadToken, if it may
 // still upload: ErrUnknownDevice if no Device has it, ErrDeviceRevoked after
-// its Revocation, which thus applies from the Device's next request.
+// its Revocation, which thus applies from the Device's next request. A Device
+// let in is seen now, whatever becomes of its request.
 func (s *Service) Authenticate(ctx context.Context, uploadToken string) (Device, error) {
 	if !isToken(uploadToken) {
 		s.logger.Warn("upload token refused: unknown")
@@ -130,6 +135,10 @@ func (s *Service) Authenticate(ctx context.Context, uploadToken string) (Device,
 	if d.Revoked() {
 		s.logger.Warn("upload token refused: device revoked", "device", d.Name)
 		return Device{}, ErrDeviceRevoked
+	}
+	d.LastSeen = time.Unix(s.now().Unix(), 0)
+	if _, err := s.db.ExecContext(ctx, "UPDATE devices SET last_seen_at = ? WHERE id = ?", d.LastSeen.Unix(), d.ID); err != nil {
+		return Device{}, err
 	}
 	return d, nil
 }

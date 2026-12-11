@@ -218,6 +218,12 @@ func callAPI(t *testing.T, s *runningServer, method, path string, body any, auth
 	if authorization != "" {
 		req.Header.Set("Authorization", authorization)
 	}
+	return sendAPI(t, req)
+}
+
+// sendAPI sends a request to the API and decodes its JSON answer.
+func sendAPI(t *testing.T, req *http.Request) apiAnswer {
+	t.Helper()
 	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -229,10 +235,10 @@ func callAPI(t *testing.T, s *runningServer, method, path string, body any, auth
 	}
 	a := apiAnswer{status: resp.StatusCode, header: resp.Header}
 	if err := json.Unmarshal(raw, &a.body); err != nil {
-		t.Fatalf("%s %s answered %d with a body that is not JSON: %v\n%s", method, path, resp.StatusCode, err, raw)
+		t.Fatalf("%s %s answered %d with a body that is not JSON: %v\n%s", req.Method, req.URL.Path, resp.StatusCode, err, raw)
 	}
 	if ct := resp.Header.Get("Content-Type"); ct != "application/json" {
-		t.Errorf("%s %s: Content-Type = %q, want application/json", method, path, ct)
+		t.Errorf("%s %s: Content-Type = %q, want application/json", req.Method, req.URL.Path, ct)
 	}
 	return a
 }
@@ -421,14 +427,26 @@ func TestPairingPageFollowsThePairingUntilPairedOrExpired(t *testing.T) {
 // pairPhone pairs a phone under name and returns its Upload token.
 func pairPhone(t *testing.T, s *runningServer, b *browser, name string) string {
 	t.Helper()
+	uploadToken, _ := pairPhoneWithKey(t, s, b, name)
+	return uploadToken
+}
+
+// pairPhoneWithKey pairs a phone under name and returns its Upload token and
+// the server's public key, both as the phone keeps them.
+func pairPhoneWithKey(t *testing.T, s *runningServer, b *browser, name string) (uploadToken string, serverKey []byte) {
+	t.Helper()
 	qr := newPairing(t, s, b, name)
-	uploadToken := newUploadToken(t)
+	uploadToken = newUploadToken(t)
 	a := callAPI(t, s, http.MethodPost, "/api/v1/pairing",
 		pairingRequest{PairingToken: qr.token, UploadToken: uploadToken, Model: "Pixel 8", AppVersion: "1.0.0"}, "")
 	if a.status != http.StatusCreated {
 		t.Fatalf("pairing %s answered %d %v", name, a.status, a.body)
 	}
-	return uploadToken
+	serverKey, err := base64.RawURLEncoding.DecodeString(qr.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return uploadToken, serverKey
 }
 
 var revokeLink = regexp.MustCompile(`<td>([^<]+)</td>(?s:.*?)<a class="danger" href="(/appareils/\d+/revoquer)">Révoquer</a>`)

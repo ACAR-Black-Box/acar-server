@@ -5,37 +5,54 @@
 package api
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
 
 	"github.com/acar-black-box/acar-server/internal/devices"
+	"github.com/acar-black-box/acar-server/internal/recordings"
+	"github.com/acar-black-box/acar-server/internal/segments"
 )
 
-const maxBodyBytes = 16 << 10
+const (
+	maxBodyBytes    = 16 << 10 // every request but a Segment's
+	maxSegmentBytes = 16 << 20
+)
 
 type server struct {
-	devices *devices.Service
-	logger  *slog.Logger
+	devices    *devices.Service
+	recordings *recordings.Service
+	logger     *slog.Logger
 }
 
 // Handler serves the API for Devices.
-func Handler(devs *devices.Service, logger *slog.Logger) http.Handler {
-	s := &server{devices: devs, logger: logger}
+func Handler(devs *devices.Service, recs *recordings.Service, logger *slog.Logger) http.Handler {
+	s := &server{devices: devs, recordings: recs, logger: logger}
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /api/v1/pairing", s.pair)
+	mux.Handle("POST /api/v1/pairing", limitBody(maxBodyBytes, http.HandlerFunc(s.pair)))
+	mux.Handle("POST /api/v1/segments", s.withDevice(s.receiveSegment)) // limited once the Device is known
+	mux.Handle("PUT /api/v1/recordings/{uuid}/end", limitBody(maxBodyBytes, s.withDevice(s.receiveEnd)))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found")
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		if r.Body != nil {
-			r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
-		}
 		mux.ServeHTTP(w, r)
+	})
+}
+
+// limitBody refuses to read more than n bytes of a request's body.
+func limitBody(n int64, h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, n)
+		h.ServeHTTP(w, r)
 	})
 }
 
@@ -113,4 +130,139 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(v)
+}
+
+type receiptResponse struct {
+	SHA256 string `json:"sha256"` // of the whole Segment file, in lower-case hexadecimal
+}
+
+// receiveSegment keeps the Segment file in the body and answers its Receipt:
+// 201 the first time, 200 when the same Segment is already kept. Only the
+// Receipt allows the phone to delete the Segment. The checks come in the
+// order the API promises, each with a code that tells the phone what to do:
+// send again, keep the Segment, or try later.
+func (s *server) receiveSegment(w http.ResponseWriter, r *http.Request, d devices.Device) {
+	if r.ContentLength > maxSegmentBytes {
+		writeError(w, http.StatusRequestEntityTooLarge, "segment_too_large")
+		return
+	}
+	file, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxSegmentBytes))
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		writeError(w, http.StatusRequestEntityTooLarge, "segment_too_large")
+		return
+	} else if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	digest, ok := sha256Digest(r.Header.Get("Content-Digest"))
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	if digest != sha256.Sum256(file) {
+		writeError(w, http.StatusBadRequest, "digest_mismatch")
+		return
+	}
+	receipt, created, err := s.recordings.Receive(r.Context(), d.ID, file)
+	if err != nil {
+		s.refuse(w, r, "segment refused", d, err)
+		return
+	}
+	writeJSON(w, createdOrOK(created), receiptResponse{SHA256: hex.EncodeToString(receipt.SHA256[:])})
+}
+
+type endBody struct {
+	Status   *string `json:"status"`
+	Segments *int64  `json:"segments"`
+}
+
+type endResponse struct {
+	Status   recordings.EndStatus `json:"status"`
+	Segments int64                `json:"segments"`
+}
+
+// receiveEnd keeps the end of a Recording and answers it: 201 the first
+// time, 200 when the same end is already kept.
+func (s *server) receiveEnd(w http.ResponseWriter, r *http.Request, d devices.Device) {
+	id, err := segments.ParseRecordingID(r.PathValue("uuid"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	var body endBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Status == nil || body.Segments == nil {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	end, created, err := s.recordings.ReceiveEnd(r.Context(), d.ID, id,
+		recordings.End{Status: recordings.EndStatus(*body.Status), Segments: *body.Segments})
+	if err != nil {
+		s.refuse(w, r, "end refused", d, err)
+		return
+	}
+	writeJSON(w, createdOrOK(created), endResponse{Status: end.Status, Segments: end.Segments})
+}
+
+// createdOrOK is 201 for what the server just kept, 200 for what it already had.
+func createdOrOK(created bool) int {
+	if created {
+		return http.StatusCreated
+	}
+	return http.StatusOK
+}
+
+// refusals gives the answer to each reason the recordings package has to
+// refuse a Segment or an end. Those that say the phone has a problem are
+// logged as warnings, with the Device's name.
+var refusals = []struct {
+	err    error
+	status int
+	code   string
+	warn   bool
+}{
+	{segments.ErrNotSegment, http.StatusBadRequest, "segment_invalid", true},
+	{segments.ErrUnsupportedFormat, http.StatusBadRequest, "unsupported_format", true},
+	{segments.ErrUndecryptable, http.StatusUnprocessableEntity, "segment_undecryptable", true},
+	{recordings.ErrRecordingConflict, http.StatusConflict, "recording_conflict", true},
+	{recordings.ErrSegmentConflict, http.StatusConflict, "segment_conflict", true},
+	{recordings.ErrBeyondEnd, http.StatusConflict, "segment_beyond_end", true},
+	{recordings.ErrEndConflict, http.StatusConflict, "end_conflict", true},
+	{recordings.ErrEndInvalid, http.StatusBadRequest, "invalid_request", false},
+	{recordings.ErrStorageFull, http.StatusInsufficientStorage, "storage_full", false}, // logged once by recordings
+}
+
+func (s *server) refuse(w http.ResponseWriter, r *http.Request, msg string, d devices.Device, err error) {
+	for _, refusal := range refusals {
+		if errors.Is(err, refusal.err) {
+			if refusal.warn {
+				s.logger.Warn(msg, "device", d.Name, "error", refusal.code)
+			}
+			writeError(w, refusal.status, refusal.code)
+			return
+		}
+	}
+	s.internalError(w, r, err)
+}
+
+// sha256Digest reads the SHA-256 in a Content-Digest header (RFC 9530), such
+// as "sha-256=:<base64>:", among the other algorithms it may list.
+func sha256Digest(header string) (sum [32]byte, ok bool) {
+	for member := range strings.SplitSeq(header, ",") {
+		key, value, found := strings.Cut(strings.TrimSpace(member), "=")
+		if !found || key != "sha-256" {
+			continue
+		}
+		value, _, _ = strings.Cut(value, ";") // parameters
+		if len(value) < 2 || value[0] != ':' || value[len(value)-1] != ':' {
+			return sum, false
+		}
+		b, err := base64.StdEncoding.DecodeString(value[1 : len(value)-1])
+		if err != nil || len(b) != len(sum) {
+			return sum, false
+		}
+		copy(sum[:], b)
+		return sum, true
+	}
+	return sum, false
 }

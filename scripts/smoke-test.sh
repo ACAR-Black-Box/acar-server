@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Smoke-tests a built image: runs it with a volume, waits for Docker to mark it
-# healthy, checks /healthz reports the expected version, then creates an Admin
-# and pairs a fake Device with curl. It covers the packaging (version
-# injection, non-root user writing to the volume, HEALTHCHECK, embedded pages)
-# and one path through the server, not the server's logic.
+# healthy, checks /healthz reports the expected version, then creates an Admin,
+# pairs a fake Device and sends a fake Segment with curl. It covers the
+# packaging (version injection, non-root user writing to the volume,
+# HEALTHCHECK, embedded pages) and one path through the server, not the
+# server's logic.
 #
 # Usage: scripts/smoke-test.sh <image> <expected-version>
 set -euo pipefail
@@ -77,4 +78,18 @@ if ! curl -fsS -b "$jar" "$base/appareils" | grep -q '<td>Smoke test</td>'; then
   exit 1
 fi
 
-echo "smoke test passed: $image is healthy, runs as $user, reports version $want_version, pairs a Device"
+# Send a fake Segment with the Device's token: the route is there and lets the
+# Device in, and the file is refused as no Segment.
+fake=$(mktemp)
+printf 'not a Segment' >"$fake"
+digest=$(openssl dgst -sha256 -binary "$fake" | base64)
+answer=$(curl -sS -w '%{http_code}' -H "Authorization: Bearer $upload_token" \
+  -H 'Content-Type: application/octet-stream' -H "Content-Digest: sha-256=:$digest:" \
+  --data-binary "@$fake" "$base/api/v1/segments" | tr -d '\n')
+rm -f "$fake"
+if [ "$answer" != '{"error":"segment_invalid"}400' ]; then
+  echo "POST /api/v1/segments answered $answer, want 400 segment_invalid" >&2
+  exit 1
+fi
+
+echo "smoke test passed: $image is healthy, runs as $user, reports version $want_version, pairs a Device, takes Segments"

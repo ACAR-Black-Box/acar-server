@@ -2,13 +2,13 @@ package devices
 
 import (
 	"context"
-	"crypto/ecdh"
 	"crypto/hpke"
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
 
 	"github.com/acar-black-box/acar-server/internal/database"
+	"github.com/acar-black-box/acar-server/internal/segments"
 )
 
 // privateKeySetting names the server key's row in the settings table.
@@ -16,7 +16,7 @@ const privateKeySetting = "hpke_private_key"
 
 // kem is the key encapsulation of the suite every Device encrypts its
 // Segments with (ADR 0002 of the app): DHKEM X25519 / HKDF-SHA256 / AES-256-GCM.
-var kem = hpke.DHKEM(ecdh.X25519())
+var kem = segments.KEM
 
 // loadOrCreateKey reads the server's HPKE private key from the database, or
 // makes one and stores it there if there is none yet (ADR 0003). created

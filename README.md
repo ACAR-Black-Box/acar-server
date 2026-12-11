@@ -47,6 +47,8 @@ A phone can only send recordings: its token gives access to no page of the web i
 
 The server has one encryption key, made at its first start and kept in the database in the data folder. Phones encrypt what they send with it. **Losing the data folder makes every recording not yet decrypted unreadable for good**, including the Segments still waiting on the phones, and every phone would have to be paired again: back it up. Anyone holding the data folder, or a backup of it, can read the recordings, so keep backups as safe as the server.
 
+Recordings are kept in the data folder too, under `recordings/`, one folder per recording and one file per Segment, still encrypted as the phone sent them: the folder grows with them. A copy of `recordings/` alone, without the database, cannot be read. The server keeps 100 MB free on the disk of the data folder, so that logins and Revocations keep working: below that, it refuses new Segments, which wait on the phones until you make room, and logs an error once (`msg="disk almost full: segments are refused until space is freed"`).
+
 The server logs the key's fingerprint at each start (`msg="server key" fingerprint="…"`), and shows it at the bottom of the **Appareils** page. If it ever changes, the data folder was replaced.
 
 ## Lost password
@@ -94,6 +96,48 @@ POST /api/v1/pairing
 - `400 {"error": "invalid_request"}`: malformed JSON, an upload token that is not 32 bytes, or a model or app version over 100 characters.
 
 Requests of a paired phone carry `Authorization: Bearer <upload token>`. The token never expires; it is refused with `401 {"error": "unauthorized"}` if unknown, and `401 {"error": "device_revoked"}` once the phone was revoked.
+
+### Send a Segment
+
+```
+POST /api/v1/segments
+Authorization: Bearer <upload token>
+Content-Type: application/octet-stream
+Content-Digest: sha-256=:<SHA-256 of the body, base64>:
+
+<the Segment file>
+```
+
+The body is the whole Segment file, as described in the app's `docs/segment-format.md`; the Recording and the Segment's number are read from its header. The server checks the file arrived whole, opens it with its key, keeps it as received, and answers its Receipt: `{"sha256": "<SHA-256 of the file, lower-case hex>"}`. Only a Receipt lets the phone delete the Segment. Segments may come in any order; a cut upload resumes Segment by Segment.
+
+| Answer | Meaning | The phone… |
+| ------ | ------- | ---------- |
+| `201` Receipt | Kept. | deletes the Segment. |
+| `200` Receipt | This same Segment was already kept (the first Receipt was lost). | deletes the Segment. |
+| `413 segment_too_large` | Over 16 MiB. | keeps it. |
+| `400 invalid_request` | `Content-Digest` missing, or without a well-formed `sha-256`. | fixes the request. |
+| `400 digest_mismatch` | The body is not the file the hash is of: damaged on the way. | sends it again. |
+| `400 segment_invalid` | Not a Segment file. | keeps it. |
+| `400 unsupported_format` | A Segment format this server does not know: update the server. | keeps it. |
+| `422 segment_undecryptable` | Does not open with the server's key. | keeps it. |
+| `409 recording_conflict` | The Recording was started by another phone, or in another mode. | keeps it. |
+| `409 segment_conflict` | Another Segment is already kept under this number; it stays. | keeps it. |
+| `409 segment_beyond_end` | Numbered past the end the phone sent for this Recording. | keeps it. |
+| `507 storage_full` | The server's disk is almost full. | keeps it and tries later. |
+
+The checks come in that order, after the upload token's. A Segment already kept gets its Receipt even when the disk is full.
+
+### End a Recording
+
+```
+PUT /api/v1/recordings/<recording UUID>/end
+Authorization: Bearer <upload token>
+{"status": "finished", "segments": 12}
+```
+
+`status` is `finished` (stopped by the user) or `interrupted` (cut short, found at the app's next launch); `segments` is the number of Segments of the Recording, 0 or more. The end may come before the Segments. It answers the end kept, `201` the first time and `200` when the same end is sent again; `400 invalid_request` for a malformed UUID or body, `409 recording_conflict` for another phone's Recording, and `409 end_conflict` for an end other than the one already kept, or one that leaves out a Segment already kept: the first end stands.
+
+Every request that passes the upload token, whether accepted or not, updates the phone's **Dernière activité** in the **Appareils** page.
 
 ## Updating
 

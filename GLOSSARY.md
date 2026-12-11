@@ -32,8 +32,12 @@ _À éviter_ : session (réservé à la connexion web), capture, prise
 Un court morceau d'un **Enregistrement**, numéroté à partir de 0 et lisible seul une fois déchiffré : l'unité que le téléphone envoie et dont le serveur accuse réception.
 _À éviter_ : morceau, chunk, fragment, bloc
 
+**Accusé de réception** (`Receipt`) :
+La réponse par laquelle le serveur confirme qu'il garde un **Segment** et sait le déchiffrer, en renvoyant son hash ; le téléphone peut alors l'effacer. Il ne se donne qu'une fois le Segment écrit pour de bon.
+_À éviter_ : ack (dans les textes), confirmation, reçu
+
 **Appairage** (`Pairing`) :
-Le lien établi entre un téléphone et le serveur quand le téléphone scanne le QR code affiché par un **Admin** ; il fait du téléphone un **Appareil**, autorisé à envoyer des **Segments** et rien d'autre.
+Le lien établi entre un téléphone et le serveur quand le téléphone scanne le QR code affiché par un **Admin** ; il fait du téléphone un **Appareil**, autorisé à envoyer des **Segments** et la fin de ses **Enregistrements**, et rien d'autre.
 _À éviter_ : connexion (réservé à la **Session**), lier, associer
 
 **Appareil** (`Device`) :
@@ -41,9 +45,9 @@ Un téléphone appairé, tel que le serveur le connaît : un nom donné par l'**
 _À éviter_ : téléphone (pour l'entité côté serveur), client, terminal
 
 **Jeton d'envoi** (`UploadToken`) :
-Le secret remis à un **Appareil** à l'**Appairage**, qui lui permet d'envoyer des **Segments** et rien d'autre : ni lister, ni lire, ni supprimer. Il n'expire pas ; seule la **Révocation** y met fin.
+Le secret remis à un **Appareil** à l'**Appairage**, qui lui permet d'envoyer des **Segments** et la fin de ses **Enregistrements**, et rien d'autre : ni lister, ni lire, ni supprimer. Il n'expire pas ; seule la **Révocation** y met fin.
 _À éviter_ : jeton d'accès, clé d'API, mot de passe de l'appareil
 
 **Révocation** (`Revocation`) :
-Le retrait définitif, décidé par un **Admin**, du droit d'un **Appareil** à envoyer des **Segments**. Un Appareil révoqué ne se réactive pas : il faut un nouvel **Appairage**.
+Le retrait définitif, décidé par un **Admin**, du droit d'un **Appareil** à envoyer des **Segments** et la fin de ses **Enregistrements**. Un Appareil révoqué ne se réactive pas : il faut un nouvel **Appairage**.
 _À éviter_ : désactivation, blocage, suppression d'appareil
